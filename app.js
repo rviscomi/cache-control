@@ -67,7 +67,7 @@
 
   /**
    * Balance seconds into human-scale duration fields using Temporal.Duration
-   * (with a lightweight fallback while temporal-polyfill loads in Safari).
+   * (with a lightweight local fallback when Temporal is unavailable).
    */
   function balanceSeconds(seconds) {
     if (seconds === 0) return { seconds: 0 };
@@ -719,6 +719,7 @@
 
   // DOM references
   const explainerEl = document.querySelector('.explainer');
+  const headerEditorEl = document.getElementById('header-editor');
   const headerDisplayEl = document.getElementById('header-display');
   const headerInputEl = document.getElementById('header-input');
   const diagramShellEl = document.getElementById('diagram-shell');
@@ -779,25 +780,26 @@
 
   function updateFontScale() {
     if (window.innerWidth < 760) {
-      document.documentElement.style.removeProperty('--text-fit-scale');
+      headerEditorEl.style.removeProperty('--text-fit-scale');
     }
   }
 
   /**
-   * Fallback for browsers without CSS `text-fit: shrink per-line-all 45%`
-   * (e.g. Firefox, Safari): measure unscaled width vs. container and set `--text-fit-scale`.
+   * Fallback for browsers without CSS `text-fit: shrink per-line-all 40%`
+   * (e.g. Firefox, Safari): measure unscaled width vs. container and set `--text-fit-scale`
+   * scoped to `#header-editor` to avoid document-wide style invalidation.
    */
   function applyTextFitFallback() {
     if (supportsTextFit || window.innerWidth < 760) {
-      document.documentElement.style.removeProperty('--text-fit-scale');
+      headerEditorEl.style.removeProperty('--text-fit-scale');
       return;
     }
-    document.documentElement.style.removeProperty('--text-fit-scale');
+    headerEditorEl.style.removeProperty('--text-fit-scale');
     const available = explainerEl.clientWidth;
     const natural = headerDisplayEl.scrollWidth;
     if (available > 0 && natural > available) {
       const scale = Math.max(0.4, available / natural);
-      document.documentElement.style.setProperty('--text-fit-scale', scale.toFixed(4));
+      headerEditorEl.style.setProperty('--text-fit-scale', scale.toFixed(4));
     }
   }
 
@@ -1094,7 +1096,7 @@
   }
 
   function render(raw, { syncUrl = true } = {}) {
-    updateFontScale(raw);
+    updateFontScale();
 
     const { segments, tokens } = parseHeader(raw);
     markDiagnostics(tokens);
@@ -1147,6 +1149,12 @@
       const tokLabel = document.createElement('span');
       tokLabel.className = 'annotation-token';
       tokLabel.textContent = tok.raw;
+      if (tok.diagnostic === 'superseded' || tok.diagnostic === 'error') {
+        const status = document.createElement('span');
+        status.className = 'visually-hidden';
+        status.textContent = tok.diagnostic === 'superseded' ? ' (superseded)' : ' (invalid)';
+        tokLabel.appendChild(status);
+      }
 
       const title = document.createElement('h3');
       title.className = 'annotation-title';
@@ -1261,13 +1269,20 @@
     // Detect if the header still overflows or wraps even after text-fit (40% floor)
     const availableWidth = explainerEl.clientWidth;
     const shellRect = diagramShellEl.getBoundingClientRect();
-    const firstTop = tokenEls[0].getBoundingClientRect().top;
-    const wraps = tokenEls.some((el) => Math.abs(el.getBoundingClientRect().top - firstTop) > 10);
-    const lastTokenRight = tokenEls[tokenEls.length - 1].getBoundingClientRect().right;
-    const firstTokenLeft = tokenEls[0].getBoundingClientRect().left;
+    const tokenRects = tokenEls.map((el) => el.getBoundingClientRect());
+    const firstTop = tokenRects[0].top;
+    const wraps = tokenRects.some((r) => Math.abs(r.top - firstTop) > 10);
+    const lastTokenRight = tokenRects[tokenRects.length - 1].right;
+    const firstTokenLeft = tokenRects[0].left;
     const overflows = (lastTokenRight - firstTokenLeft) > availableWidth + 6;
 
-    if (isNarrowViewport || tooManyTokens || wraps || overflows) {
+    const shellWidth = shellRect.width;
+    const n = tokenEls.length;
+    const colGap = 24;
+    const maxColWidth = Math.min(250, Math.floor((shellWidth - colGap * (n - 1)) / n));
+    const crampedColumns = maxColWidth < 155;
+
+    if (isNarrowViewport || tooManyTokens || wraps || overflows || crampedColumns) {
       diagramShellEl.dataset.mode = 'ledger';
       explainerEl.dataset.layout = 'ledger';
       diagramSvgEl.innerHTML = '';
@@ -1284,15 +1299,10 @@
     diagramShellEl.dataset.mode = 'brackets';
     explainerEl.dataset.layout = 'brackets';
 
-    const shellWidth = shellRect.width;
-    const n = tokenEls.length;
-    const colGap = 24;
-    const maxColWidth = Math.min(250, Math.floor((shellWidth - colGap * (n - 1)) / n));
     const minColWidth = Math.min(185, maxColWidth);
 
     // Measure each token's x0..x1 relative to diagramShell
-    const spans = tokenEls.map((el, i) => {
-      const r = el.getBoundingClientRect();
+    const spans = tokenRects.map((r, i) => {
       const x0 = r.left - shellRect.left;
       const x1 = r.right - shellRect.left;
       const mid = (x0 + x1) / 2;
@@ -1473,7 +1483,6 @@
   });
 
   // Allow clicking anywhere on the header editor to focus input
-  const headerEditorEl = document.getElementById('header-editor');
 
   headerEditorEl.addEventListener('click', () => {
     headerInputEl.focus();
@@ -1555,33 +1564,32 @@
     });
   }
 
-  // Relayout on resize and after web fonts load
+  // Relayout on width resize and after web fonts load
   const handleResize = () => {
     updateFontScale();
     scheduleLayout();
   };
 
-  const resizeObserver = new ResizeObserver(handleResize);
-  resizeObserver.observe(diagramShellEl);
+  let lastObservedWidth = explainerEl.clientWidth;
+  const resizeObserver = new ResizeObserver((entries) => {
+    const nextWidth = Math.round(entries[0].contentRect.width);
+    if (nextWidth !== lastObservedWidth) {
+      lastObservedWidth = nextWidth;
+      handleResize();
+    }
+  });
+  resizeObserver.observe(explainerEl);
   window.addEventListener('resize', handleResize);
 
   if (document.fonts && document.fonts.ready) {
     document.fonts.ready.then(scheduleLayout);
   }
 
-  // TODO(baseline/temporal): Remove conditional temporal-polyfill loader.
-  if (typeof Temporal === 'undefined') {
-    import('https://esm.sh/temporal-polyfill').then((module) => {
-      globalThis.Temporal = module.Temporal;
-      render(headerInputEl.value, { syncUrl: false });
-    }).catch(() => {});
-  }
-
   // TODO(baseline/popover): Remove conditional @oddbird/popover-polyfill loader.
   if (!Object.hasOwn(HTMLElement.prototype, 'popover')) {
     const s = document.createElement('script');
     s.type = 'module';
-    s.src = 'https://unpkg.com/@oddbird/popover-polyfill@latest/dist/popover.min.js';
+    s.src = 'https://unpkg.com/@oddbird/popover-polyfill@0.7.0/dist/popover.min.js';
     document.head.appendChild(s);
   }
 
