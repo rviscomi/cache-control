@@ -1077,7 +1077,7 @@ html[data-custom-loading] .explainer {
   font-size: 0.9em;
   font-weight: 500;
   letter-spacing: -0.01em;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 
 .inline-code[data-role="scope"] { color: var(--role-scope); }
