@@ -1179,8 +1179,12 @@
         segEl.style.setProperty('--seg-width', `${seg.widthPct.toFixed(2)}%`);
         if (seg.index !== null) {
           segEl.dataset.index = String(seg.index);
-          segEl.addEventListener('pointerenter', () => setActiveIndex(seg.index));
-          segEl.addEventListener('pointerleave', () => setActiveIndex(null));
+          segEl.addEventListener('pointerenter', (e) => {
+            if (e.pointerType !== 'touch') setActiveIndex(seg.index);
+          });
+          segEl.addEventListener('pointerleave', (e) => {
+            if (e.pointerType !== 'touch') setActiveIndex(null);
+          });
         }
 
         const labelEl = document.createElement('span');
@@ -1299,8 +1303,12 @@
       content.append(tokLabel, title, body);
       li.append(dot, content);
 
-      li.addEventListener('pointerenter', () => setActiveIndex(tok.index));
-      li.addEventListener('pointerleave', () => setActiveIndex(null));
+      li.addEventListener('pointerenter', (e) => {
+        if (e.pointerType !== 'touch') setActiveIndex(tok.index);
+      });
+      li.addEventListener('pointerleave', (e) => {
+        if (e.pointerType !== 'touch') setActiveIndex(null);
+      });
 
       annotationsEl.appendChild(li);
     }
