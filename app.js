@@ -471,7 +471,7 @@
     }
 
     if (tokens.every((t) => t.diagnostic === 'error')) {
-      const hasMalformedKnown = tokens.some((t) => t.role !== 'unknown');
+      const hasMalformedKnown = tokens.some((t) => KNOWN_DIRECTIVES.includes(t.name));
       return {
         summary: hasMalformedKnown
           ? 'No valid caching directives; browsers and CDNs ignore invalid values and fall back to default caching.'
@@ -872,10 +872,10 @@
     const normalizedSet = [...new Set(tokens.map((t) => (t.value !== null ? `${t.name}=${t.value}` : t.name)))].sort().join(',');
 
     if (normalizedSet === 'immutable,max-age=31536000,public') {
-      return 'The #1 most common Cache-Control header on the web — 5.3% of responses.';
+      return 'The #1 most common Cache-Control header on the web, seen on 5.3% of responses.';
     }
     if (normalizedSet === 'must-revalidate,no-cache,no-store') {
-      return 'Seen on 7.8% of responses (counting spacing variants) — mostly from legacy server defaults.';
+      return 'Seen on 7.8% of responses (counting spacing variants), mostly from legacy server defaults.';
     }
     if (normalizedSet === 'must-revalidate,no-cache') {
       return 'Seen on 4.7% of responses across the web.';
@@ -889,14 +889,14 @@
 
     // Notable legacy / TTL / directive easter eggs
     if (has('post-check') || has('pre-check')) {
-      return 'Still sent on 1.2% of web responses 25+ years after IE5 — mostly from PHP\u2019s default session limiter.';
+      return 'Still sent on 1.2% of web responses 25+ years after IE5, mostly from PHP\u2019s default session limiter.';
     }
     const maxAge = secs('max-age');
     if (maxAge === 31557600) {
-      return '31,557,600 seconds is 1 Julian year (365.25 days) — used on 0.8% of responses.';
+      return '31,557,600 seconds is 1 Julian year (365.25 days), used on 0.8% of responses.';
     }
     if (maxAge === 315360000) {
-      return '10 years — a classic \u201ccache forever\u201d TTL sent on 1.7% of responses.';
+      return '10 years: a classic \u201ccache forever\u201d TTL sent on 1.7% of responses.';
     }
     if (has('stale-while-revalidate')) {
       return 'stale-while-revalidate appears on 3.0% of responses across the web.';
@@ -905,7 +905,7 @@
       return 'stale-if-error appears on 1.3% of responses across the web.';
     }
     if (maxAge === 31536000) {
-      return 'A 1-year max-age is the web\u2019s favorite long-term TTL — 18.5% of responses.';
+      return 'A 1-year max-age is the web\u2019s favorite long-term TTL, used on 18.5% of responses.';
     }
     if (has('immutable')) {
       return 'immutable appears on 11.1% of responses across the web.';
