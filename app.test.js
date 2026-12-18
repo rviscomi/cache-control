@@ -1,0 +1,176 @@
+'use strict';
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+
+const {
+  parseDeltaSeconds,
+  explainDirective,
+  parseHeader,
+  synthesize,
+  formatDuration,
+  findClosestDirective,
+} = require('./app.js');
+
+describe('parseDeltaSeconds (RFC 9111 §1.2.2 delta-seconds = 1*DIGIT)', () => {
+  it('parses valid non-negative ASCII digit strings', () => {
+    assert.equal(parseDeltaSeconds('0'), 0);
+    assert.equal(parseDeltaSeconds('60'), 60);
+    assert.equal(parseDeltaSeconds('14400'), 14400);
+    assert.equal(parseDeltaSeconds('31536000'), 31536000);
+  });
+
+  it('returns null when no value is supplied', () => {
+    assert.equal(parseDeltaSeconds(null), null);
+    assert.equal(parseDeltaSeconds(undefined), null);
+    assert.equal(parseDeltaSeconds(''), null);
+  });
+
+  it('rejects non-digit characters including underscore delimiters, commas, signs, decimals, and letters', () => {
+    for (const bad of ['14_400', '14,400', '-1', '+60', '3.14', '60s', 'abc', '1e3', ' 60']) {
+      assert.ok(Number.isNaN(parseDeltaSeconds(bad)), `Expected "${bad}" to be invalid (NaN)`);
+    }
+  });
+});
+
+describe('explainDirective', () => {
+  it('flags invalid numeric directives as errors', () => {
+    for (const [name, value, expectedTitle] of [
+      ['max-age', '14_400', 'Invalid max-age'],
+      ['max-age', '-10', 'Invalid max-age'],
+      ['max-age', null, 'Invalid max-age'],
+      ['s-maxage', '3_600', 'Invalid s-maxage'],
+      ['stale-while-revalidate', 'abc', 'Invalid SWR window'],
+      ['stale-if-error', '', 'Invalid error window'],
+    ]) {
+      const info = explainDirective(name, value);
+      assert.equal(info.diagnostic, 'error');
+      assert.equal(info.title, expectedTitle);
+    }
+  });
+
+  it('handles valid max-age values including 0', () => {
+    const zero = explainDirective('max-age', '0');
+    assert.equal(zero.diagnostic, undefined);
+    assert.equal(zero.role, 'revalidate');
+    assert.equal(zero.title, 'Immediately stale');
+
+    const fourHours = explainDirective('max-age', '14400');
+    assert.equal(fourHours.diagnostic, undefined);
+    assert.equal(fourHours.role, 'freshness');
+    assert.equal(fourHours.title, 'Fresh for 4 hours');
+  });
+
+  it('flags legacy IE, request-only, typos, and unknown directives', () => {
+    assert.equal(explainDirective('post-check', '0').title, 'Legacy IE directive');
+    assert.equal(explainDirective('only-if-cached', null).title, 'Request-only directive');
+
+    const typo = explainDirective('maxage', '3600');
+    assert.equal(typo.diagnostic, 'error');
+    assert.match(typo.body, /Did you mean max-age\?/);
+
+    const custom = explainDirective('x-custom', '1');
+    assert.equal(custom.diagnostic, 'error');
+    assert.equal(custom.title, 'Custom or unknown directive');
+  });
+});
+
+describe('parseHeader', () => {
+  it('strips optional Cache-Control: prefix and preserves exact slices', () => {
+    const raw = 'Cache-Control: public, max-age=3600, stale-while-revalidate=86400';
+    const { segments, tokens } = parseHeader(raw);
+    assert.equal(segments.map((s) => s.text).join(''), raw);
+    assert.equal(segments[0].type, 'prefix');
+    assert.equal(tokens.length, 3);
+    assert.deepEqual(tokens.map((t) => t.name), ['public', 'max-age', 'stale-while-revalidate']);
+  });
+
+  it('unquotes quoted directive values', () => {
+    const { tokens } = parseHeader('max-age="3600"');
+    assert.equal(tokens.length, 1);
+    assert.equal(tokens[0].value, '3600');
+    assert.equal(tokens[0].secs, 3600);
+    assert.equal(tokens[0].diagnostic, undefined);
+  });
+
+  it('marks max-age=14_400 as invalid', () => {
+    const { tokens } = parseHeader('max-age=14_400');
+    assert.equal(tokens.length, 1);
+    assert.equal(tokens[0].name, 'max-age');
+    assert.equal(tokens[0].diagnostic, 'error');
+    assert.ok(Number.isNaN(tokens[0].secs));
+  });
+});
+
+describe('synthesize', () => {
+  it('prompts for input when empty', () => {
+    const { summary, note } = synthesize([]);
+    assert.match(summary, /Type or paste any Cache-Control header/);
+    assert.equal(note, '');
+  });
+
+  it('reports invalid values rather than custom/auxiliary rules when all directives are malformed', () => {
+    for (const header of ['max-age=14_400', 's-maxage=abc', 'max-age=-1, stale-while-revalidate=foo']) {
+      const { tokens } = parseHeader(header);
+      const { summary, note } = synthesize(tokens);
+      assert.equal(
+        summary,
+        'No valid caching directives; browsers and CDNs ignore invalid values and fall back to default caching.',
+      );
+      assert.equal(note, '');
+    }
+  });
+
+  it('reports no standard directives when all tokens are unknown, typos, legacy IE, or request-only', () => {
+    for (const header of ['maxage=3600', 'foo=bar', 'only-if-cached', 'post-check=0, pre-check=0']) {
+      const { tokens } = parseHeader(header);
+      const { summary } = synthesize(tokens);
+      assert.equal(
+        summary,
+        'No standard response caching directives; browsers and CDNs ignore these and fall back to default caching.',
+      );
+    }
+  });
+
+  it('describes valid auxiliary directives without freshness lifetime accurately', () => {
+    const { tokens } = parseHeader('no-transform');
+    const { summary } = synthesize(tokens);
+    assert.equal(summary, 'Applies auxiliary caching rules without an explicit freshness lifetime.');
+  });
+
+  it('falls back to remaining valid directives when mixed with an invalid directive', () => {
+    const { tokens } = parseHeader('public, max-age=14_400');
+    const { summary } = synthesize(tokens);
+    assert.equal(summary, 'Allowed in both browser and shared CDN caches using heuristic freshness.');
+  });
+
+  it('synthesizes common caching patterns and conflict notes', () => {
+    const imm = synthesize(parseHeader('public, max-age=31536000, immutable').tokens);
+    assert.equal(
+      imm.summary,
+      'Cached by browsers and CDNs for 1 year, never revalidated on reload, then revalidated with the origin on the next request.',
+    );
+
+    const conflict = synthesize(parseHeader('public, private, max-age=60').tokens);
+    assert.match(conflict.summary, /^Cached only in the user\u2019s browser for 1 minute/);
+    assert.match(conflict.note, /Conflict: public and private/);
+
+    const noStore = synthesize(parseHeader('no-store, max-age=3600, must-revalidate').tokens);
+    assert.match(noStore.summary, /^Never stored by any browser, CDN, or proxy/);
+    assert.match(noStore.note, /overriding max-age and making must-revalidate redundant/);
+  });
+});
+
+describe('helpers', () => {
+  it('formats durations cleanly', () => {
+    assert.equal(formatDuration(0), '0 seconds');
+    assert.equal(formatDuration(3600), '1 hour');
+    assert.equal(formatDuration(14400), '4 hours');
+  });
+
+  it('finds close directive typos', () => {
+    assert.equal(findClosestDirective('maxage'), 'max-age');
+    assert.equal(findClosestDirective('nostore'), 'no-store');
+    assert.equal(findClosestDirective('completely-unrelated'), null);
+  });
+});

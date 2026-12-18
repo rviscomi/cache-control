@@ -470,6 +470,16 @@
       };
     }
 
+    if (tokens.every((t) => t.diagnostic === 'error')) {
+      const hasMalformedKnown = tokens.some((t) => t.role !== 'unknown');
+      return {
+        summary: hasMalformedKnown
+          ? 'No valid caching directives; browsers and CDNs ignore invalid values and fall back to default caching.'
+          : 'No standard response caching directives; browsers and CDNs ignore these and fall back to default caching.',
+        note: '',
+      };
+    }
+
     const map = new Map();
     for (const t of tokens) {
       if (!map.has(t.name)) map.set(t.name, t);
@@ -556,7 +566,7 @@
     } else if (has('public')) {
       summary = 'Allowed in both browser and shared CDN caches using heuristic freshness';
     } else {
-      summary = 'Applies custom or auxiliary caching rules without an explicit freshness lifetime';
+      summary = 'Applies auxiliary caching rules without an explicit freshness lifetime';
     }
 
     const hasPositiveTtl = (maxAge !== null && maxAge > 0) || (sMaxAge !== null && sMaxAge > 0);
@@ -584,6 +594,24 @@
     }
 
     return { summary, note: notes.join(' ') };
+  }
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {
+      KNOWN_DIRECTIVES,
+      formatDuration,
+      formatShortDuration,
+      formatSecondsNote,
+      parseDeltaSeconds,
+      findClosestDirective,
+      explainDirective,
+      parseHeader,
+      synthesize,
+    };
+  }
+
+  if (typeof document === 'undefined') {
+    return;
   }
 
   // DOM references
