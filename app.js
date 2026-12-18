@@ -230,11 +230,20 @@
         };
 
       case 'private':
-        if (rawValue) {
+        if (hasValueArg) {
+          if (!rawValue) {
+            return {
+              role: 'unknown',
+              diagnostic: 'error',
+              title: 'Invalid private',
+              body: 'When given a value, private requires at least one header field name (for example, private="Set-Cookie").',
+            };
+          }
+          const isPlural = rawValue.includes(',');
           return {
             role: 'scope',
-            title: 'Field private to browser',
-            body: `Response may be cached by CDNs, but the ${rawValue} header field is private to the browser.`,
+            title: isPlural ? 'Fields private to browser' : 'Field private to browser',
+            body: `Response may be cached by CDNs, but the ${rawValue} header ${isPlural ? 'fields are' : 'field is'} private to the browser.`,
           };
         }
         return {
@@ -256,7 +265,7 @@
           return {
             role: 'revalidate',
             title: 'Immediately stale',
-            body: 'Fresh for 0 seconds; caches must revalidate before reusing.',
+            body: 'Fresh for 0 seconds; caches revalidate before reusing.',
           };
         }
         return {
@@ -304,6 +313,13 @@
             body: 'Requires a non-negative number of seconds.',
           };
         }
+        if (secs === 0) {
+          return {
+            role: 'stale',
+            title: 'No stale grace',
+            body: '0-second window; caches will not serve stale while revalidating.',
+          };
+        }
         return {
           role: 'stale',
           title: `Stale grace · ${formatDuration(secs)}`,
@@ -319,6 +335,13 @@
             body: 'Requires a non-negative number of seconds.',
           };
         }
+        if (secs === 0) {
+          return {
+            role: 'stale',
+            title: 'No error fallback',
+            body: '0-second window; caches will not serve stale on origin errors.',
+          };
+        }
         return {
           role: 'stale',
           title: `Error fallback · ${formatDuration(secs)}`,
@@ -326,11 +349,20 @@
         };
 
       case 'no-cache':
-        if (rawValue) {
+        if (hasValueArg) {
+          if (!rawValue) {
+            return {
+              role: 'unknown',
+              diagnostic: 'error',
+              title: 'Invalid no-cache',
+              body: 'When given a value, no-cache requires at least one header field name (for example, no-cache="Set-Cookie").',
+            };
+          }
+          const isPlural = rawValue.includes(',');
           return {
             role: 'revalidate',
-            title: 'Revalidate named field',
-            body: `May be cached, but the ${rawValue} header field must be revalidated or omitted before reuse.`,
+            title: isPlural ? 'Revalidate named fields' : 'Revalidate named field',
+            body: `May be cached, but the ${rawValue} header ${isPlural ? 'fields' : 'field'} must be revalidated or omitted before reuse.`,
           };
         }
         return {
@@ -496,6 +528,101 @@
   }
 
   /**
+   * Shared token analysis so synthesize(), markDiagnostics(), getUseCase(), and
+   * buildTimelineTracks() stay strictly in sync on RFC 9111 semantics.
+   */
+  function analyzeTokens(tokens) {
+    const map = new Map();
+    const seenByName = new Map();
+    const duplicateIndices = new Set();
+    const identicalDuplicates = [];
+    const conflictingDuplicates = [];
+    let hasBarePrivate = false;
+    let hasBareNoCache = false;
+    const fieldPrivateValues = [];
+    const fieldNoCacheValues = [];
+
+    for (const t of tokens) {
+      if (t.diagnostic === 'error') continue;
+
+      if (t.name === 'private') {
+        if (!t.value) {
+          hasBarePrivate = true;
+        } else if (!fieldPrivateValues.some((v) => v.toLowerCase() === t.value.toLowerCase())) {
+          fieldPrivateValues.push(t.value);
+        }
+      } else if (t.name === 'no-cache') {
+        if (!t.value) {
+          hasBareNoCache = true;
+        } else if (!fieldNoCacheValues.some((v) => v.toLowerCase() === t.value.toLowerCase())) {
+          fieldNoCacheValues.push(t.value);
+        }
+      }
+
+      if (!map.has(t.name)) {
+        map.set(t.name, t);
+        seenByName.set(t.name, [t]);
+        continue;
+      }
+
+      const prevList = seenByName.get(t.name);
+      const isFieldQualifiable = t.name === 'private' || t.name === 'no-cache';
+
+      if (isFieldQualifiable && t.value && prevList.every((p) => Boolean(p.value))) {
+        // RFC 9111 allows multiple field-qualified private/no-cache directives for different fields
+        const isSameField = prevList.some((p) => p.value.toLowerCase() === t.value.toLowerCase());
+        if (isSameField) {
+          duplicateIndices.add(t.index);
+          if (!identicalDuplicates.includes(t.name) && !conflictingDuplicates.includes(t.name)) {
+            identicalDuplicates.push(t.name);
+          }
+        }
+        prevList.push(t);
+        continue;
+      }
+
+      duplicateIndices.add(t.index);
+      const first = prevList[0];
+      const sameValue = (t.value ?? '').toLowerCase() === (first.value ?? '').toLowerCase();
+      if (sameValue) {
+        if (!identicalDuplicates.includes(t.name) && !conflictingDuplicates.includes(t.name)) {
+          identicalDuplicates.push(t.name);
+        }
+      } else {
+        const idx = identicalDuplicates.indexOf(t.name);
+        if (idx !== -1) identicalDuplicates.splice(idx, 1);
+        if (!conflictingDuplicates.includes(t.name)) {
+          conflictingDuplicates.push(t.name);
+        }
+      }
+      prevList.push(t);
+    }
+
+    const has = (k) => map.has(k);
+    const validSecs = (k) => {
+      const t = map.get(k);
+      return t && typeof t.secs === 'number' && !Number.isNaN(t.secs) ? t.secs : null;
+    };
+    const hasMustUnderstandNoStore = has('must-understand') && has('no-store');
+    const effectiveNoStore = has('no-store') && !has('must-understand');
+
+    return {
+      map,
+      has,
+      validSecs,
+      hasBarePrivate,
+      hasBareNoCache,
+      fieldPrivateValues,
+      fieldNoCacheValues,
+      hasMustUnderstandNoStore,
+      effectiveNoStore,
+      duplicateIndices,
+      identicalDuplicates,
+      conflictingDuplicates,
+    };
+  }
+
+  /**
    * Build a calm, accurate one-sentence plain-English synthesis plus any conflict note.
    */
   function synthesize(tokens) {
@@ -516,32 +643,53 @@
       };
     }
 
-    const map = new Map();
-    const duplicates = [];
-    const seenValid = new Set();
-    for (const t of tokens) {
-      if (t.diagnostic === 'error') continue;
-      if (!map.has(t.name)) map.set(t.name, t);
-      if (seenValid.has(t.name) && !duplicates.includes(t.name)) {
-        duplicates.push(t.name);
-      }
-      seenValid.add(t.name);
-    }
+    const {
+      has,
+      validSecs,
+      hasBarePrivate,
+      hasBareNoCache,
+      fieldPrivateValues,
+      fieldNoCacheValues,
+      hasMustUnderstandNoStore,
+      effectiveNoStore,
+      identicalDuplicates,
+      conflictingDuplicates,
+    } = analyzeTokens(tokens);
 
-    const has = (k) => map.has(k);
-    const hasValid = has;
-    const validSecs = (k) => {
-      const t = map.get(k);
-      return t && typeof t.secs === 'number' && !Number.isNaN(t.secs) ? t.secs : null;
-    };
+    const maxAge = validSecs('max-age');
+    const sMaxAge = validSecs('s-maxage');
+    const swr = validSecs('stale-while-revalidate');
+    const sie = validSecs('stale-if-error');
 
     const notes = [];
-    if (hasValid('public') && hasValid('private')) {
+    if (has('public') && hasBarePrivate) {
       notes.push('Conflict: public and private contradict each other; private takes precedence.');
     }
-    if (hasValid('no-store')) {
-      const overridden = ['public', 'private', 'max-age', 's-maxage', 'immutable', 'stale-while-revalidate', 'stale-if-error'].filter(hasValid);
-      const redundant = ['no-cache', 'must-revalidate', 'proxy-revalidate'].filter(hasValid);
+    if (effectiveNoStore) {
+      const overridden = [];
+      const redundant = [];
+      if (has('public')) overridden.push('public');
+      if (has('private')) redundant.push('private');
+      if (maxAge !== null) {
+        if (maxAge > 0) overridden.push('max-age');
+        else redundant.push('max-age=0');
+      }
+      if (sMaxAge !== null) {
+        if (sMaxAge > 0) overridden.push('s-maxage');
+        else redundant.push('s-maxage=0');
+      }
+      if (has('immutable')) overridden.push('immutable');
+      if (swr !== null) {
+        if (swr > 0) overridden.push('stale-while-revalidate');
+        else redundant.push('stale-while-revalidate=0');
+      }
+      if (sie !== null) {
+        if (sie > 0) overridden.push('stale-if-error');
+        else redundant.push('stale-if-error=0');
+      }
+      for (const d of ['no-cache', 'must-revalidate', 'proxy-revalidate']) {
+        if (has(d)) redundant.push(d);
+      }
 
       if (overridden.length > 0 && redundant.length > 0) {
         notes.push(`Note: no-store prevents all storage, overriding ${listFmt.format(overridden)} and making ${listFmt.format(redundant)} redundant.`);
@@ -551,36 +699,43 @@
         notes.push(`Note: no-store prevents all storage, making ${listFmt.format(redundant)} redundant.`);
       }
     }
-    if (hasValid('private') && !hasValid('no-store')) {
-      const sharedOnly = ['s-maxage', 'proxy-revalidate'].filter(hasValid);
+    if (hasBarePrivate && !effectiveNoStore) {
+      const sharedOnly = ['s-maxage', 'proxy-revalidate'].filter(has);
       if (sharedOnly.length > 0) {
         const verb = sharedOnly.length === 1 ? 'has' : 'have';
         notes.push(`Note: private forbids shared caches from storing, so ${listFmt.format(sharedOnly)} ${verb} no effect.`);
       }
     }
-    if (hasValid('no-cache') && !hasValid('no-store')) {
-      const overriddenTtl = [];
-      if (validSecs('max-age') > 0) overriddenTtl.push('max-age');
-      if (validSecs('s-maxage') > 0 && !hasValid('private')) overriddenTtl.push('s-maxage');
-      if (overriddenTtl.length > 0) {
-        const verb = overriddenTtl.length === 1 ? 'is' : 'are';
-        notes.push(`Note: no-cache forces revalidation on every request even while ${listFmt.format(overriddenTtl)} ${verb} set.`);
+    if (hasBareNoCache && !effectiveNoStore) {
+      const overriddenByNoCache = [];
+      if (maxAge !== null && maxAge > 0) overriddenByNoCache.push('max-age');
+      if (sMaxAge !== null && sMaxAge > 0 && !hasBarePrivate) overriddenByNoCache.push('s-maxage');
+      if (has('immutable')) overriddenByNoCache.push('immutable');
+      if (swr !== null && swr > 0) overriddenByNoCache.push('stale-while-revalidate');
+      if (overriddenByNoCache.length > 0) {
+        const verb = overriddenByNoCache.length === 1 ? 'is' : 'are';
+        notes.push(`Note: no-cache forces revalidation on every request even while ${listFmt.format(overriddenByNoCache)} ${verb} set.`);
       }
       const redundantWithNoCache = [];
-      if (validSecs('max-age') === 0) redundantWithNoCache.push('max-age=0');
-      if (validSecs('s-maxage') === 0 && !hasValid('private')) redundantWithNoCache.push('s-maxage=0');
-      if (hasValid('must-revalidate')) redundantWithNoCache.push('must-revalidate');
-      if (hasValid('proxy-revalidate') && !hasValid('private')) redundantWithNoCache.push('proxy-revalidate');
+      if (maxAge === 0) redundantWithNoCache.push('max-age=0');
+      if (sMaxAge === 0 && !hasBarePrivate) redundantWithNoCache.push('s-maxage=0');
+      if (swr === 0) redundantWithNoCache.push('stale-while-revalidate=0');
+      if (has('must-revalidate')) redundantWithNoCache.push('must-revalidate');
+      if (has('proxy-revalidate') && !hasBarePrivate) redundantWithNoCache.push('proxy-revalidate');
       if (redundantWithNoCache.length > 0) {
         notes.push(`Note: no-cache already forces revalidation on every request, making ${listFmt.format(redundantWithNoCache)} redundant.`);
       }
     }
-    if (duplicates.length > 0) {
-      const verb = duplicates.length === 1 ? 'appears' : 'appear';
-      notes.push(`Note: ${listFmt.format(duplicates)} ${verb} more than once; only the first occurrence takes effect.`);
+    if (conflictingDuplicates.length > 0) {
+      const verb = conflictingDuplicates.length === 1 ? 'appears' : 'appear';
+      notes.push(`Note: ${listFmt.format(conflictingDuplicates)} ${verb} more than once with conflicting values; caches handle duplicates inconsistently.`);
+    }
+    if (identicalDuplicates.length > 0) {
+      const verb = identicalDuplicates.length === 1 ? 'appears' : 'appear';
+      notes.push(`Note: ${listFmt.format(identicalDuplicates)} ${verb} more than once; duplicates are redundant.`);
     }
 
-    if (has('no-store')) {
+    if (effectiveNoStore) {
       const extra = has('no-transform') ? ' Intermediaries cannot modify the payload.' : '';
       return {
         summary: `Never stored by any browser, CDN, or proxy; every request fetches fresh from the origin.${extra}`,
@@ -588,20 +743,40 @@
       };
     }
 
-    const isPrivate = has('private');
-    const maxAge = validSecs('max-age');
-    const sMaxAge = validSecs('s-maxage');
-    const swr = validSecs('stale-while-revalidate');
-    const sie = validSecs('stale-if-error');
-    const isNoCache = has('no-cache');
+    const isPrivate = hasBarePrivate;
+    const isNoCache = hasBareNoCache;
     const isImmutable = has('immutable');
     const isMustReval = has('must-revalidate');
+    const isProxyReval = has('proxy-revalidate');
+
+    const wrapMustUnderstand = (text) => {
+      if (!hasMustUnderstandNoStore) return text;
+      const lowered = text.charAt(0).toLowerCase() + text.slice(1);
+      return `For caches that understand this status code: ${lowered} Other caches do not store it.`;
+    };
+
+    const appendFieldExtras = (text) => {
+      let out = text;
+      if (!isPrivate && fieldPrivateValues.length > 0) {
+        const fields = fieldPrivateValues.join(', ');
+        const isPlural = fields.includes(',');
+        out += ` The ${fields} header ${isPlural ? 'fields are' : 'field is'} kept private to the browser.`;
+      }
+      if (!isNoCache && fieldNoCacheValues.length > 0) {
+        const fields = fieldNoCacheValues.join(', ');
+        const isPlural = fields.includes(',');
+        out += ` The ${fields} header ${isPlural ? 'fields' : 'field'} must be revalidated or omitted before reuse.`;
+      }
+      return out;
+    };
 
     if (isNoCache) {
       const where = isPrivate ? 'only in the user\u2019s browser' : 'by browsers and CDNs';
+      const sieClause = sie !== null && sie > 0 ? `, with a ${formatDuration(sie)} fallback if the origin errors` : '';
       const extra = has('no-transform') ? ' Intermediaries cannot modify the payload.' : '';
+      const base = `Stored ${where}, but revalidated with the origin server on every request before reuse${sieClause}.${extra}`;
       return {
-        summary: `Stored ${where}, but revalidated with the origin server on every request before reuse.${extra}`,
+        summary: wrapMustUnderstand(appendFieldExtras(base)),
         note: notes.join(' '),
       };
     }
@@ -613,7 +788,13 @@
       if (maxAge !== null && maxAge > 0) {
         summary = `Cached only in the user\u2019s browser for ${formatDuration(maxAge)}`;
       } else if (maxAge === 0) {
-        summary = 'Stored only in the user\u2019s browser and revalidated on every request';
+        if (swr !== null && swr > 0) {
+          summary = 'Stored only in the user\u2019s browser, immediately stale';
+        } else if (isMustReval) {
+          summary = 'Stored only in the user\u2019s browser, immediately stale, and strictly revalidated with the origin before reuse';
+        } else {
+          summary = 'Stored only in the user\u2019s browser and revalidated on every request';
+        }
       } else {
         summary = 'Restricted to the user\u2019s browser cache; shared CDNs and proxies must not store it';
       }
@@ -621,22 +802,50 @@
       if (maxAge === 0) {
         summary = `Revalidated by browsers on every request and cached by CDNs for ${formatDuration(sMaxAge)}`;
       } else if (sMaxAge === 0) {
-        summary = `Cached by browsers for ${formatDuration(maxAge)}, while CDNs revalidate on every request`;
+        summary = `Revalidated by CDNs on every request and cached by browsers for ${formatDuration(maxAge)}`;
       } else {
         summary = `Cached by browsers for ${formatDuration(maxAge)} and by CDNs for ${formatDuration(sMaxAge)}`;
       }
+    } else if (sMaxAge !== null && maxAge !== null && sMaxAge === maxAge) {
+      if (maxAge === 0) {
+        if (swr !== null && swr > 0) {
+          summary = 'Stored by browsers and CDNs, immediately stale';
+        } else if (isMustReval) {
+          summary = 'Stored by browsers and CDNs, immediately stale, and strictly revalidated with the origin before reuse';
+        } else {
+          summary = 'Stored by browsers and CDNs, but immediately stale and revalidated before reuse';
+        }
+      } else {
+        summary = `Cached by browsers and CDNs for ${formatDuration(maxAge)}`;
+      }
     } else if (sMaxAge !== null) {
       if (sMaxAge === 0) {
-        summary = 'Stored by shared CDNs, but immediately stale and revalidated before reuse';
+        summary = swr !== null && swr > 0
+          ? 'Stored by shared CDNs, immediately stale'
+          : 'Stored by shared CDNs, but immediately stale and revalidated before reuse';
       } else {
         summary = `Cached by shared CDNs for ${formatDuration(sMaxAge)}`;
       }
     } else if (maxAge !== null && maxAge > 0) {
       summary = `Cached by browsers and CDNs for ${formatDuration(maxAge)}`;
     } else if (maxAge === 0) {
-      summary = 'Stored by caches, but immediately stale and revalidated before reuse';
+      if (swr !== null && swr > 0) {
+        summary = 'Stored by caches, immediately stale';
+      } else if (isMustReval) {
+        summary = 'Stored by caches, immediately stale, and strictly revalidated with the origin before reuse';
+      } else {
+        summary = 'Stored by caches, but immediately stale and revalidated before reuse';
+      }
     } else if (has('public')) {
       summary = 'Allowed in both browser and shared CDN caches using heuristic freshness';
+    } else if (hasMustUnderstandNoStore) {
+      const extra = has('no-transform') ? ' Intermediaries cannot modify the payload.' : '';
+      return {
+        summary: appendFieldExtras(`Stored only by caches that understand this status code (using heuristic freshness); other caches do not store it.${extra}`),
+        note: notes.join(' '),
+      };
+    } else if (fieldPrivateValues.length > 0 || fieldNoCacheValues.length > 0) {
+      summary = 'Allowed in caches using heuristic freshness';
     } else {
       summary = 'Applies auxiliary caching rules without an explicit freshness lifetime';
       isAuxiliaryFallback = true;
@@ -648,10 +857,15 @@
       clauses.push('never revalidated on reload');
     }
     if (swr !== null && swr > 0) {
-      clauses.push(`then served stale for up to ${formatDuration(swr)} while revalidating`);
+      const swrClause = isMustReval
+        ? `then served stale for up to ${formatDuration(swr)} while revalidating (though strict caches may refuse stale due to must-revalidate)`
+        : `then served stale for up to ${formatDuration(swr)} while revalidating`;
+      clauses.push(swrClause);
     } else if (hasPositiveTtl) {
       if (isMustReval) {
         clauses.push('then strictly revalidated with the origin before reuse');
+      } else if (isProxyReval && !isPrivate) {
+        clauses.push('then revalidated with the origin (strictly by CDNs)');
       } else {
         clauses.push('then revalidated with the origin on the next request');
       }
@@ -670,7 +884,7 @@
       summary += ' Intermediaries cannot modify the payload.';
     }
 
-    return { summary, note: notes.join(' ') };
+    return { summary: wrapMustUnderstand(appendFieldExtras(summary)), note: notes.join(' ') };
   }
 
   /**
@@ -682,31 +896,30 @@
       return '';
     }
 
-    const map = new Map();
-    for (const t of tokens) {
-      if (!map.has(t.name)) map.set(t.name, t);
-    }
+    const {
+      has,
+      validSecs,
+      hasBarePrivate,
+      hasBareNoCache,
+      hasMustUnderstandNoStore,
+      effectiveNoStore,
+    } = analyzeTokens(tokens);
 
-    const hasValid = (k) => {
-      const t = map.get(k);
-      return Boolean(t && t.diagnostic !== 'error');
-    };
-    const validSecs = (k) => {
-      const t = map.get(k);
-      return t && typeof t.secs === 'number' && !Number.isNaN(t.secs) ? t.secs : null;
-    };
-
-    const isPrivate = hasValid('private');
+    const isPrivate = hasBarePrivate;
     const maxAge = validSecs('max-age');
     const sMaxAge = validSecs('s-maxage');
     const swr = validSecs('stale-while-revalidate');
-    const isImmutable = hasValid('immutable');
+    const isImmutable = has('immutable');
 
-    if (hasValid('no-store')) {
+    if (hasMustUnderstandNoStore) {
+      return 'Best for responses with uncommon cacheable status codes; caches that understand the status code ignore no-store, while others fall back to not storing it.';
+    }
+
+    if (effectiveNoStore) {
       return 'Best for sensitive data (PII, auth, checkout). Avoid on regular HTML pages, as it can disable back/forward cache (bfcache).';
     }
 
-    if (hasValid('no-cache')) {
+    if (hasBareNoCache) {
       return isPrivate
         ? 'Best for personalized HTML or authenticated API responses that must stay fresh.'
         : 'Best for HTML documents and unhashed assets that need instant updates without re-downloading unchanged bytes.';
@@ -794,11 +1007,12 @@
    * Mark valid directives that are superseded or made redundant by stronger directives.
    */
   function markDiagnostics(tokens) {
-    const names = new Set(tokens.filter((t) => t.diagnostic !== 'error').map((t) => t.name));
-    const hasNoStore = names.has('no-store');
-    const hasPrivate = names.has('private');
-    const hasNoCache = names.has('no-cache');
-    const seen = new Set();
+    const {
+      hasBarePrivate,
+      hasBareNoCache,
+      effectiveNoStore,
+      duplicateIndices,
+    } = analyzeTokens(tokens);
 
     const overriddenByNoStore = new Set([
       'public', 'private', 'max-age', 's-maxage', 'immutable',
@@ -806,26 +1020,22 @@
       'no-cache', 'must-revalidate', 'proxy-revalidate',
     ]);
     const overriddenByPrivate = new Set(['public', 's-maxage', 'proxy-revalidate']);
+    const overriddenByNoCache = new Set([
+      'must-revalidate', 'proxy-revalidate', 'max-age', 's-maxage',
+      'immutable', 'stale-while-revalidate',
+    ]);
 
     for (const tok of tokens) {
       if (tok.diagnostic === 'error') continue;
-      if (seen.has(tok.name)) {
+      if (duplicateIndices.has(tok.index)) {
         tok.diagnostic = 'superseded';
-      } else if (hasNoStore && overriddenByNoStore.has(tok.name)) {
+      } else if (effectiveNoStore && overriddenByNoStore.has(tok.name)) {
         tok.diagnostic = 'superseded';
-      } else if (hasPrivate && overriddenByPrivate.has(tok.name)) {
+      } else if (hasBarePrivate && overriddenByPrivate.has(tok.name)) {
         tok.diagnostic = 'superseded';
-      } else if (
-        hasNoCache && (
-          tok.name === 'must-revalidate' ||
-          tok.name === 'proxy-revalidate' ||
-          tok.name === 'max-age' ||
-          tok.name === 's-maxage'
-        )
-      ) {
+      } else if (hasBareNoCache && overriddenByNoCache.has(tok.name)) {
         tok.diagnostic = 'superseded';
       }
-      seen.add(tok.name);
     }
   }
 
@@ -834,27 +1044,27 @@
    * Returns an empty array when no positive caching windows exist.
    */
   function buildTimelineTracks(tokens) {
-    const map = new Map();
-    for (const t of tokens) {
-      if (t.diagnostic !== 'error' && !map.has(t.name)) map.set(t.name, t);
-    }
+    const {
+      map,
+      has,
+      validSecs,
+      hasBarePrivate,
+      hasBareNoCache,
+      effectiveNoStore,
+    } = analyzeTokens(tokens);
 
-    const has = (k) => map.has(k);
-    const validSecs = (k) => {
-      const t = map.get(k);
-      return t && typeof t.secs === 'number' && !Number.isNaN(t.secs) ? t.secs : null;
-    };
-
-    if (has('no-store') || has('no-cache')) {
+    if (effectiveNoStore || hasBareNoCache) {
       return [];
     }
 
-    const isPrivate = has('private');
+    const isPrivate = hasBarePrivate;
     const maxAge = validSecs('max-age');
     const sMaxAge = isPrivate ? null : validSecs('s-maxage');
     const swr = validSecs('stale-while-revalidate');
     const sie = validSecs('stale-if-error');
     const isImmutable = has('immutable');
+    const isMustReval = has('must-revalidate');
+    const isProxyReval = has('proxy-revalidate');
 
     const hasPositiveTime = (maxAge > 0) || (sMaxAge > 0) || (swr > 0) || (sie > 0);
     if (!hasPositiveTime) {
@@ -866,11 +1076,18 @@
     if (isPrivate) {
       rawTracks.push({ scope: 'Browser', isShared: false, fresh: maxAge ?? 0, freshTok: map.get('max-age'), swr, sie });
       rawTracks.push({ scope: 'CDN / shared cache', isShared: true, bypass: true, bypassTok: map.get('private') });
-    } else if (sMaxAge !== null && maxAge !== null && sMaxAge !== maxAge) {
+    } else if (sMaxAge !== null && maxAge !== null && (sMaxAge !== maxAge || !isMustReval)) {
+      // Split tracks when Browser and CDN differ in TTL or when s-maxage implies proxy-revalidate on CDNs only
       rawTracks.push({ scope: 'Browser', isShared: false, fresh: maxAge, freshTok: map.get('max-age'), swr, sie });
-      rawTracks.push({ scope: 'CDN / shared cache', isShared: true, fresh: sMaxAge, freshTok: map.get('s-maxage'), swr, sie });
+      rawTracks.push({ scope: 'CDN / shared cache', isShared: true, fresh: sMaxAge, freshTok: map.get('s-maxage'), swr, sie, strictReval: true });
+    } else if (sMaxAge !== null && maxAge !== null) {
+      rawTracks.push({ scope: 'Browser & CDN', isShared: true, fresh: maxAge, freshTok: map.get('max-age'), swr, sie });
     } else if (sMaxAge !== null) {
-      rawTracks.push({ scope: 'CDN / shared cache', isShared: true, fresh: sMaxAge, freshTok: map.get('s-maxage'), swr, sie });
+      rawTracks.push({ scope: 'CDN / shared cache', isShared: true, fresh: sMaxAge, freshTok: map.get('s-maxage'), swr, sie, strictReval: true });
+    } else if (isProxyReval && !isMustReval) {
+      // proxy-revalidate applies only to shared caches, not browsers
+      rawTracks.push({ scope: 'Browser', isShared: false, fresh: maxAge ?? 0, freshTok: map.get('max-age'), swr, sie });
+      rawTracks.push({ scope: 'CDN / shared cache', isShared: true, fresh: maxAge ?? 0, freshTok: map.get('max-age'), swr, sie, strictReval: true });
     } else {
       rawTracks.push({ scope: 'Browser & CDN', isShared: true, fresh: maxAge ?? 0, freshTok: map.get('max-age'), swr, sie });
     }
@@ -929,7 +1146,7 @@
           cursor += extraSie;
         }
 
-        const mustReval = has('must-revalidate') || (track.isShared && has('proxy-revalidate'));
+        const mustReval = isMustReval || Boolean(track.strictReval) || (track.isShared && isProxyReval);
         const revalTok = map.get('must-revalidate') || (track.isShared ? map.get('proxy-revalidate') : null);
         segs.push({
           kind: 'revalidate',

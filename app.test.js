@@ -111,6 +111,15 @@ describe('explainDirective', () => {
       assert.equal(info.diagnostic, 'error', `Expected ${directive}=1 to be flagged as error`);
       assert.equal(info.title, `Invalid ${directive}`);
     }
+
+    for (const directive of ['private', 'no-cache']) {
+      const emptyArg = explainDirective(directive, '');
+      assert.equal(emptyArg.diagnostic, 'error', `Expected ${directive}="" to be flagged as error`);
+      assert.equal(emptyArg.title, `Invalid ${directive}`);
+    }
+
+    assert.equal(explainDirective('stale-while-revalidate', '0').title, 'No stale grace');
+    assert.equal(explainDirective('stale-if-error', '0').title, 'No error fallback');
   });
 });
 
@@ -322,8 +331,109 @@ describe('markDiagnostics', () => {
     assert.equal(dup[1].diagnostic, 'superseded');
     assert.equal(
       synthesize(dup).note,
-      'Note: max-age appears more than once; only the first occurrence takes effect.',
+      'Note: max-age appears more than once with conflicting values; caches handle duplicates inconsistently.',
     );
+
+    const sameDup = parseHeader('public, public').tokens;
+    markDiagnostics(sameDup);
+    assert.equal(sameDup[1].diagnostic, 'superseded');
+    assert.equal(
+      synthesize(sameDup).note,
+      'Note: public appears more than once; duplicates are redundant.',
+    );
+
+    const distinctFields = parseHeader('private="Set-Cookie", private="Authorization", max-age=3600').tokens;
+    markDiagnostics(distinctFields);
+    assert.ok(distinctFields.every((t) => t.diagnostic === undefined));
+    assert.equal(synthesize(distinctFields).note, '');
+  });
+
+  it('handles RFC 9111 plausible combinations without false positives', () => {
+    // must-understand + no-store (RFC 9111 §5.2.2.3 recommended pairing)
+    const mu = parseHeader('must-understand, no-store, max-age=3600').tokens;
+    markDiagnostics(mu);
+    assert.ok(mu.every((t) => t.diagnostic === undefined));
+    const muSyn = synthesize(mu);
+    assert.equal(muSyn.note, '');
+    assert.match(muSyn.summary, /^For caches that understand this status code:/);
+    assert.match(muSyn.summary, /Other caches do not store it\.$/);
+    assert.equal(buildTimelineTracks(mu).length, 1);
+    assert.match(getUseCase(mu), /uncommon cacheable status codes/);
+
+    // Field-qualified private="Set-Cookie" allows shared caches and does not conflict with public or s-maxage
+    const privField = parseHeader('public, private="Set-Cookie", max-age=3600, s-maxage=86400').tokens;
+    markDiagnostics(privField);
+    assert.ok(privField.every((t) => t.diagnostic === undefined));
+    const privFieldSyn = synthesize(privField);
+    assert.equal(privFieldSyn.note, '');
+    assert.match(privFieldSyn.summary, /Cached by browsers for 1 hour and by CDNs for 1 day/);
+    assert.match(privFieldSyn.summary, /Set-Cookie header field is kept private to the browser/);
+    assert.equal(buildTimelineTracks(privField).length, 2);
+    assert.equal(buildTimelineTracks(privField)[1].segments[0].kind, 'fresh');
+
+    // Field-qualified no-cache="Set-Cookie" does not supersede max-age
+    const ncField = parseHeader('no-cache="Set-Cookie", max-age=3600').tokens;
+    markDiagnostics(ncField);
+    assert.ok(ncField.every((t) => t.diagnostic === undefined));
+    const ncFieldSyn = synthesize(ncField);
+    assert.equal(ncFieldSyn.note, '');
+    assert.match(ncFieldSyn.summary, /Cached by browsers and CDNs for 1 hour/);
+    assert.match(ncFieldSyn.summary, /Set-Cookie header field must be revalidated or omitted/);
+    assert.equal(buildTimelineTracks(ncField).length, 1);
+
+    // no-cache + stale-if-error is plausible (revalidate, fall back to stale on 5xx)
+    const ncSie = parseHeader('no-cache, stale-if-error=86400').tokens;
+    markDiagnostics(ncSie);
+    assert.ok(ncSie.every((t) => t.diagnostic === undefined));
+    assert.equal(synthesize(ncSie).note, '');
+    assert.match(synthesize(ncSie).summary, /with a 1 day fallback if the origin errors/);
+
+    // no-cache still supersedes immutable and stale-while-revalidate
+    const ncImm = parseHeader('no-cache, immutable, stale-while-revalidate=60').tokens;
+    markDiagnostics(ncImm);
+    assert.equal(ncImm[1].diagnostic, 'superseded');
+    assert.equal(ncImm[2].diagnostic, 'superseded');
+    assert.match(synthesize(ncImm).note, /immutable and stale-while-revalidate are set/);
+
+    // no-store classifies private and max-age=0 as redundant rather than overridden
+    const nsRedundant = parseHeader('no-store, private, max-age=0, no-cache').tokens;
+    markDiagnostics(nsRedundant);
+    assert.equal(
+      synthesize(nsRedundant).note,
+      'Note: no-store prevents all storage, making private, max-age=0, and no-cache redundant.',
+    );
+
+    // Equal max-age and s-maxage keep both browsers and CDNs
+    const equalTtl = parseHeader('max-age=3600, s-maxage=3600').tokens;
+    assert.match(synthesize(equalTtl).summary, /^Cached by browsers and CDNs for 1 hour/);
+    const equalTracks = buildTimelineTracks(equalTtl);
+    assert.equal(equalTracks.length, 2);
+    assert.equal(equalTracks[0].scope, 'Browser');
+    assert.equal(equalTracks[1].scope, 'CDN / shared cache');
+    assert.equal(equalTracks[0].segments[1].label, 'Revalidate');
+    assert.equal(equalTracks[1].segments[1].label, 'Must revalidate');
+
+    // max-age=0 with stale-while-revalidate or must-revalidate does not contradict itself
+    assert.equal(
+      synthesize(parseHeader('max-age=0, stale-while-revalidate=60').tokens).summary,
+      'Stored by caches, immediately stale, then served stale for up to 1 minute while revalidating.',
+    );
+    assert.equal(
+      synthesize(parseHeader('max-age=0, must-revalidate').tokens).summary,
+      'Stored by caches, immediately stale, and strictly revalidated with the origin before reuse.',
+    );
+
+    // proxy-revalidate splits Browser and CDN tracks so browsers are not labeled Must revalidate
+    const proxyReval = parseHeader('max-age=60, proxy-revalidate').tokens;
+    assert.match(synthesize(proxyReval).summary, /strictly by CDNs/);
+    const proxyTracks = buildTimelineTracks(proxyReval);
+    assert.equal(proxyTracks.length, 2);
+    assert.equal(proxyTracks[0].segments[1].label, 'Revalidate');
+    assert.equal(proxyTracks[1].segments[1].label, 'Must revalidate');
+
+    // must-revalidate + stale-while-revalidate mentions both
+    const mrSwr = parseHeader('public, max-age=3600, must-revalidate, stale-while-revalidate=60').tokens;
+    assert.match(synthesize(mrSwr).summary, /strict caches may refuse stale due to must-revalidate/);
   });
 
   it('maintains bidirectional invariant: note exists iff at least one directive has a warning underline', () => {
@@ -341,12 +451,25 @@ describe('markDiagnostics', () => {
       'no-store, max-age=3600',
       'no-store, no-cache, must-revalidate',
       'no-store, private, s-maxage=60',
+      'no-store, private, max-age=0, s-maxage=0',
+      'must-understand, no-store',
+      'must-understand, no-store, max-age=3600',
+      'private="Set-Cookie", s-maxage=3600',
+      'public, private="Set-Cookie", max-age=3600',
+      'private="Set-Cookie", private="Authorization"',
+      'private="Set-Cookie", private="Set-Cookie"',
+      'private="Set-Cookie", private',
+      'no-cache="Set-Cookie", max-age=3600',
       'private, s-maxage=3600',
       'private, proxy-revalidate',
       'private, s-maxage=3600, proxy-revalidate',
       'no-cache, max-age=3600',
       'no-cache, s-maxage=3600',
       'no-cache, max-age=0',
+      'no-cache, immutable',
+      'no-cache, stale-while-revalidate=60',
+      'no-cache, stale-while-revalidate=0',
+      'no-cache, stale-if-error=86400',
       'private, max-age=0, no-cache',
       'no-cache, max-age=0, must-revalidate',
       'no-cache, proxy-revalidate',
