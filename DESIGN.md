@@ -41,7 +41,7 @@ Supports both light and dark color schemes via `color-scheme: light dark` and CS
 - **Mobile / Wrapped / Long-Header Ledger (`data-mode="ledger"`):** Statelessly and reversibly switches below `760px` or when headers wrap/exceed 5 directives into color-underlined wrapping tokens paired with a dot-anchored vertical editorial ledger.
 - **Synthesis Block:** Centered `44px × 1px` hairline rule above a plain-English summary (explaining both freshness and post-expiry behavior), an optional `Best for` resource-type / URL-strategy line for well-defined caching archetypes, and **at most one** secondary line: either an actionable `Note:` (with color-matched `<code>` directives) or a contextual `Fact:` from the Dec 2026 HTTP Archive crawl.
 - **Lifecycle Timeline (`#timeline`):** Shown only when positive TTLs exist; hairline `3px` logarithmic segments (`Fresh`, `Stale grace`, `On error`, `Revalidate`), automatic dual `Browser` / `CDN` tracks when `s-maxage` differs from `max-age`, and bidirectional hover sync.
-- **Footer:** Understated text-only presets (`Immutable`, `CDN + SWR`, `Private`, `No store`, `Legacy bloat`) + hairline divider + `Random` dice button (32-entry shuffled HTTP Archive bank), above a quiet `Built by Rick Viscomi` link (`rviscomi.dev`).
+- **Footer:** Understated text-only presets (`Immutable`, `CDN + SWR`, `Private`, `No store`, `Legacy bloat`) + hairline divider + `Random` dice button (30-entry shuffled HTTP Archive bank), above a quiet `Built by Rick Viscomi` link (`rviscomi.dev`).
 
 ## Accessibility & Browser Surfaces
 

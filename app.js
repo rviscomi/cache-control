@@ -16,7 +16,6 @@
     'max-age=86400',
     'max-age=604800',
     'public, max-age=86400',
-    'no-cache,no-store,must-revalidate',
     'private, max-age=900',
     'max-age=315360000',
     'max-age=3600',
@@ -25,7 +24,6 @@
     'max-age=14400',
     'max-age=0, no-cache, no-store, private, must-revalidate, s-maxage=0',
     'no-cache, max-age=0, must-revalidate',
-    'public,max-age=31536000,immutable',
     'no-store',
     'public, max-age=31557600',
     'no-cache, no-store, no-transform, must-revalidate, private, max-age=0',
@@ -1042,6 +1040,7 @@
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
       DEFAULT_HEADER,
+      REAL_WORLD_BANK,
       KNOWN_DIRECTIVES,
       DIRECTIVE_NAME_RE,
       MAX_DELTA_SECONDS,
@@ -1728,7 +1727,11 @@
   // Random real-world HTTP Archive value button (shuffled bag so clicks never repeat immediately)
   let randomBag = [];
   function nextRandomHeader(current) {
-    const normalized = current.trim().toLowerCase();
+    const normalized = current
+      .split(',')
+      .map((part) => part.trim().toLowerCase())
+      .filter(Boolean)
+      .join(', ');
     if (randomBag.length === 0) {
       randomBag = [...REAL_WORLD_BANK];
       for (let i = randomBag.length - 1; i > 0; i--) {

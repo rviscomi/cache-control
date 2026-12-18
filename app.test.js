@@ -7,6 +7,7 @@ const path = require('node:path');
 
 const {
   DEFAULT_HEADER,
+  REAL_WORLD_BANK,
   DIRECTIVE_NAME_RE,
   MAX_DELTA_SECONDS,
   parseDeltaSeconds,
@@ -555,6 +556,28 @@ describe('static index.html pre-rendered default state', () => {
     assert.ok(html.includes(`data-value="${DEFAULT_HEADER}" aria-pressed="true">CDN + SWR</button>`));
     const buttons = html.match(/class="preset-btn" data-value="/g) || [];
     assert.equal(buttons.length, 5);
+  });
+});
+
+describe('REAL_WORLD_BANK', () => {
+  it('stores normalized, deduplicated Cache-Control headers', () => {
+    const seenExact = new Set();
+    const seenOrderInsensitive = new Set();
+
+    for (const header of REAL_WORLD_BANK) {
+      const directives = header.split(',').map((part) => part.trim().toLowerCase()).filter(Boolean);
+      const normalized = directives.join(', ');
+      assert.equal(header, normalized, `Expected "${header}" to be normalized as "${normalized}"`);
+
+      assert.ok(!seenExact.has(normalized), `Duplicate entry in REAL_WORLD_BANK: "${header}"`);
+      seenExact.add(normalized);
+
+      const canonicalKey = [...directives].sort().join(', ');
+      assert.ok(!seenOrderInsensitive.has(canonicalKey), `Order-insensitive duplicate in REAL_WORLD_BANK: "${header}"`);
+      seenOrderInsensitive.add(canonicalKey);
+    }
+
+    assert.equal(REAL_WORLD_BANK.length, 30);
   });
 });
 
