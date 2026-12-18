@@ -1,0 +1,22 @@
+# Surface Brief — Cache-Control Explainer (`index.html`)
+
+- **Scope & Mode:** Single-page interactive web utility · Mode: `read`
+- **Audience & Job:** Web developers and performance engineers pasting or inspecting an HTTP `Cache-Control` response header to understand its exact browser & CDN caching behavior and share the explanation via URL.
+- **Approved Direction:** Typographic Syntax Plate (`comp-2.png`, approved with steer: "go with option 2, but have a backup plan to keep it mobile friendly"). Seed key: `9b62b487`.
+- **Sampled Palette (from `comp-2.png`):**
+  - Ground: `#fafaf4` (dark mode: `#141412`)
+  - Primary Ink: `#141412` (dark mode: `#f2f1eb`)
+  - Secondary Ink: `#656560` (dark mode: `#a1a098`)
+  - Hairline / Divider: `#d8d7cf` (dark mode: `#2e2e2a`)
+  - Scope / Visibility (Cobalt): `#2c4488` (dark mode: `#8da8f0`)
+  - Freshness / Lifetime (Botanical Emerald): `#245c4e` (dark mode: `#6ec4a8`)
+  - Stale Tolerance (Burnt Sienna): `#8f5328` (dark mode: `#e2a46c`)
+  - Revalidation (Archival Plum): `#6d3f7a` (dark mode: `#c59ee0`)
+  - Restriction / Warning (Vermilion): `#9e302c` (dark mode: `#eb8782`)
+- **Typography & Grammar:**
+  - Header display syntax: `JetBrains Mono` (400/500), fluid centered scale, tabular numerals.
+  - UI, titles, annotations, synthesis: `Hanken Grotesk` (400/500/600), no cards, no shadows, 1px orthogonal geometry.
+- **Asset Inventory:**
+  - All visual elements are pure semantic HTML, CSS, and measured inline SVG (0 raster assets required).
+  - Desktop (≥760px, single-line header ≤5 directives): live-measured SVG Reed–Kellogg U-brackets with stepped vertical stems and terminal dots leading to unboxed flush-left annotations.
+  - Mobile / wrapped / 6+ directives backup plan: color-underlined wrapping header tokens paired with a clean dot-anchored vertical editorial ledger below; bidirectional hover/tap highlight.

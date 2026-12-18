@@ -1,0 +1,1519 @@
+(() => {
+  'use strict';
+
+  const DEFAULT_HEADER = 'public, max-age=3600, stale-while-revalidate=86400';
+
+  const PRESETS = [
+    { label: 'Immutable', value: 'public, max-age=31536000, immutable' },
+    { label: 'CDN + SWR', value: 'public, max-age=3600, stale-while-revalidate=86400' },
+    { label: 'Private', value: 'private, no-cache' },
+    { label: 'No store', value: 'no-store' },
+    { label: 'Legacy bloat', value: 'no-cache, no-store, must-revalidate' },
+  ];
+
+  // Real-world Cache-Control values observed in the Dec 2026 HTTP Archive crawl
+  const REAL_WORLD_BANK = [
+    'public, max-age=31536000, immutable',
+    'no-cache, no-store, must-revalidate',
+    'public, max-age=31536000',
+    'no-cache, must-revalidate',
+    'max-age=31536000',
+    'no-cache',
+    'max-age=2592000',
+    'no-store, no-cache, private',
+    'max-age=86400',
+    'max-age=604800',
+    'public, max-age=86400',
+    'no-cache,no-store,must-revalidate',
+    'private, max-age=900',
+    'max-age=315360000',
+    'max-age=3600',
+    'private, max-age=0, no-cache',
+    'max-age=31104000, immutable',
+    'max-age=14400',
+    'max-age=0, no-cache, no-store, private, must-revalidate, s-maxage=0',
+    'no-cache, max-age=0, must-revalidate',
+    'public,max-age=31536000,immutable',
+    'no-store',
+    'public, max-age=31557600',
+    'no-cache, no-store, no-transform, must-revalidate, private, max-age=0',
+    'no-store, max-age=0',
+    'private, max-age=0, no-store, no-cache, must-revalidate, post-check=0, pre-check=0',
+    'private, max-age=86400, stale-while-revalidate=604800',
+    'no-cache, no-transform',
+    'private, no-cache, no-store, must-revalidate, proxy-revalidate, max-age=0, s-maxage=0',
+    'public, max-age=2592000, stale-while-revalidate=60, stale-if-error=86400',
+    'public, max-age=60, s-maxage=3600, stale-while-revalidate=86400',
+    'public, max-age=300',
+  ];
+
+  // Semantic role -> CSS custom property name
+  const ROLE_COLORS = {
+    scope: '--role-scope',
+    freshness: '--role-freshness',
+    stale: '--role-stale',
+    revalidate: '--role-revalidate',
+    restrict: '--role-restrict',
+    unknown: '--role-unknown',
+  };
+
+  // TODO(baseline/intl-duration-format): Use Intl.DurationFormat directly without feature check.
+  const longDurationFmt = typeof Intl !== 'undefined' && typeof Intl.DurationFormat === 'function'
+    ? new Intl.DurationFormat('en', { style: 'long' })
+    : null;
+  const narrowDurationFmt = typeof Intl !== 'undefined' && typeof Intl.DurationFormat === 'function'
+    ? new Intl.DurationFormat('en', { style: 'narrow' })
+    : null;
+
+  /**
+   * Balance seconds into human-scale duration fields using Temporal.Duration
+   * (with a lightweight fallback while temporal-polyfill loads in Safari).
+   */
+  function balanceSeconds(seconds) {
+    if (seconds === 0) return { seconds: 0 };
+
+    if (typeof Temporal !== 'undefined') {
+      // Use a non-leap reference date so 31,536,000s balances cleanly to 1 year
+      const relativeTo = Temporal.PlainDate.from('2025-01-01');
+      if (seconds >= 31536000) {
+        const d = Temporal.Duration.from({ seconds }).round({ largestUnit: 'year', relativeTo });
+        // Keep at most 2 significant non-zero units for crisp UI copy
+        const entries = [
+          ['years', d.years],
+          ['months', d.months],
+          ['days', d.days],
+          ['hours', d.hours],
+          ['minutes', d.minutes],
+          ['seconds', d.seconds],
+        ].filter(([, v]) => v > 0).slice(0, 2);
+        return Object.fromEntries(entries);
+      }
+      const d = Temporal.Duration.from({ seconds }).round({ largestUnit: 'day' });
+      const entries = [
+        ['days', d.days],
+        ['hours', d.hours],
+        ['minutes', d.minutes],
+        ['seconds', d.seconds],
+      ].filter(([, v]) => v > 0).slice(0, 2);
+      return Object.fromEntries(entries);
+    }
+
+    // TODO(baseline/temporal): Remove manual unit-balancing fallback.
+    const units = [
+      ['years', 31536000],
+      ['days', 86400],
+      ['hours', 3600],
+      ['minutes', 60],
+      ['seconds', 1],
+    ];
+    let rem = seconds;
+    const out = {};
+    let count = 0;
+    for (const [key, secs] of units) {
+      if (rem >= secs) {
+        out[key] = Math.floor(rem / secs);
+        rem -= out[key] * secs;
+        if (++count === 2) break;
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Format a non-negative integer duration in seconds into crisp human prose
+   * using Temporal.Duration + Intl.DurationFormat.
+   */
+  function formatDuration(seconds) {
+    if (seconds === 0) return '0 seconds';
+    const balanced = balanceSeconds(seconds);
+    if (longDurationFmt) {
+      return longDurationFmt.format(balanced);
+    }
+    return Object.entries(balanced)
+      .map(([unit, val]) => `${val.toLocaleString()} ${val === 1 ? unit.slice(0, -1) : unit}`)
+      .join(', ');
+  }
+
+  function formatShortDuration(seconds) {
+    if (seconds === 0) return '0s';
+    const balanced = balanceSeconds(seconds);
+    if (narrowDurationFmt) {
+      return narrowDurationFmt.format(balanced);
+    }
+    const shortMap = { years: 'y', months: 'mo', days: 'd', hours: 'h', minutes: 'm', seconds: 's' };
+    return Object.entries(balanced)
+      .map(([unit, val]) => `${val.toLocaleString()}${shortMap[unit] || unit}`)
+      .join(' ');
+  }
+
+  function formatSecondsNote(seconds) {
+    return `${seconds.toLocaleString()} second${seconds === 1 ? '' : 's'}`;
+  }
+
+  function parseDeltaSeconds(rawValue) {
+    if (rawValue === null || rawValue === undefined || rawValue === '') return null;
+    if (!/^\d+$/.test(rawValue)) return NaN;
+    return Number.parseInt(rawValue, 10);
+  }
+
+  const KNOWN_DIRECTIVES = [
+    'public',
+    'private',
+    'max-age',
+    's-maxage',
+    'immutable',
+    'stale-while-revalidate',
+    'stale-if-error',
+    'no-cache',
+    'must-revalidate',
+    'proxy-revalidate',
+    'must-understand',
+    'no-store',
+    'no-transform',
+  ];
+
+  function levenshtein(a, b) {
+    const dp = Array.from({ length: a.length + 1 }, (_, i) => i);
+    for (let j = 1; j <= b.length; j++) {
+      let prev = dp[0];
+      dp[0] = j;
+      for (let i = 1; i <= a.length; i++) {
+        const tmp = dp[i];
+        dp[i] = a[i - 1] === b[j - 1] ? prev : 1 + Math.min(prev, dp[i], dp[i - 1]);
+        prev = tmp;
+      }
+    }
+    return dp[a.length];
+  }
+
+  function findClosestDirective(name) {
+    let best = null;
+    let bestDist = 3;
+    for (const candidate of KNOWN_DIRECTIVES) {
+      const d = levenshtein(name, candidate);
+      if (d < bestDist) {
+        bestDist = d;
+        best = candidate;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Explain a single parsed directive token.
+   */
+  function explainDirective(name, rawValue) {
+    const key = name.toLowerCase();
+    const secs = parseDeltaSeconds(rawValue);
+    const hasValidSecs = typeof secs === 'number' && !Number.isNaN(secs);
+
+    switch (key) {
+      case 'public':
+        return {
+          role: 'scope',
+          title: 'Any cache may store',
+          body: 'Browsers, CDNs, and proxies can store this response.',
+        };
+
+      case 'private':
+        return {
+          role: 'scope',
+          title: 'Browser cache only',
+          body: 'Only the user\u2019s browser may store this; CDNs and shared proxies must not.',
+        };
+
+      case 'max-age':
+        if (!hasValidSecs) {
+          return {
+            role: 'restrict',
+            diagnostic: 'error',
+            title: 'Invalid max-age',
+            body: 'Requires a non-negative number of seconds (for example, max-age=3600).',
+          };
+        }
+        if (secs === 0) {
+          return {
+            role: 'revalidate',
+            title: 'Immediately stale',
+            body: 'Fresh for 0 seconds; caches must revalidate before reusing.',
+          };
+        }
+        return {
+          role: 'freshness',
+          title: `Fresh for ${formatDuration(secs)}`,
+          body: `Reused directly from cache for ${formatSecondsNote(secs)}.`,
+        };
+
+      case 's-maxage':
+        if (!hasValidSecs) {
+          return {
+            role: 'restrict',
+            diagnostic: 'error',
+            title: 'Invalid s-maxage',
+            body: 'Requires a non-negative number of seconds for shared caches.',
+          };
+        }
+        if (secs === 0) {
+          return {
+            role: 'revalidate',
+            title: 'CDN stale immediately',
+            body: 'Shared caches (CDNs) must revalidate on every request.',
+          };
+        }
+        return {
+          role: 'freshness',
+          title: `CDN fresh · ${formatDuration(secs)}`,
+          body: `Overrides max-age in shared caches for ${formatSecondsNote(secs)}.`,
+        };
+
+      case 'immutable':
+        return {
+          role: 'freshness',
+          title: 'Never changes while fresh',
+          body: 'Browsers skip conditional revalidation even when the user reloads.',
+        };
+
+      case 'stale-while-revalidate':
+        if (!hasValidSecs) {
+          return {
+            role: 'restrict',
+            diagnostic: 'error',
+            title: 'Invalid SWR window',
+            body: 'Requires a non-negative number of seconds.',
+          };
+        }
+        return {
+          role: 'stale',
+          title: `Stale grace · ${formatDuration(secs)}`,
+          body: 'Serves stale instantly while refreshing in the background.',
+        };
+
+      case 'stale-if-error':
+        if (!hasValidSecs) {
+          return {
+            role: 'restrict',
+            diagnostic: 'error',
+            title: 'Invalid error window',
+            body: 'Requires a non-negative number of seconds.',
+          };
+        }
+        return {
+          role: 'stale',
+          title: `Error fallback · ${formatDuration(secs)}`,
+          body: 'Serves stale copy if the origin returns a 5xx error or fails.',
+        };
+
+      case 'no-cache':
+        return {
+          role: 'revalidate',
+          title: 'Revalidate every time',
+          body: 'May be stored, but caches must check with the origin before reuse.',
+        };
+
+      case 'must-revalidate':
+        return {
+          role: 'revalidate',
+          title: 'Never serve stale',
+          body: 'Once expired, caches must revalidate with the origin before serving.',
+        };
+
+      case 'proxy-revalidate':
+        return {
+          role: 'revalidate',
+          title: 'CDNs never serve stale',
+          body: 'Shared caches must revalidate once expired; browsers are unaffected.',
+        };
+
+      case 'must-understand':
+        return {
+          role: 'revalidate',
+          title: 'Store only if understood',
+          body: 'Caches may store only if they understand this status code\u2019s semantics.',
+        };
+
+      case 'no-store':
+        return {
+          role: 'restrict',
+          title: 'Do not store anywhere',
+          body: 'Browsers, CDNs, and proxies must never save this response to cache.',
+        };
+
+      case 'no-transform':
+        return {
+          role: 'restrict',
+          title: 'Do not modify payload',
+          body: 'Intermediaries must not compress, transcode, or alter the response.',
+        };
+
+      case 'post-check':
+      case 'pre-check':
+        return {
+          role: 'unknown',
+          diagnostic: 'error',
+          title: 'Legacy IE directive',
+          body: `Non-standard Internet Explorer 5 directive; ignored by all modern browsers and CDNs.`,
+        };
+
+      case 'max-stale':
+      case 'min-fresh':
+      case 'only-if-cached':
+        return {
+          role: 'unknown',
+          diagnostic: 'error',
+          title: 'Request-only directive',
+          body: `${key} is sent by clients on requests and has no effect on responses.`,
+        };
+
+      default: {
+        const suggestion = findClosestDirective(key);
+        return {
+          role: 'unknown',
+          diagnostic: 'error',
+          title: suggestion ? `Unknown directive` : 'Custom or unknown directive',
+          body: suggestion
+            ? `Did you mean ${suggestion}? Unknown directives are ignored by standard caches.`
+            : 'Ignored by standard HTTP caches unless supported as a custom extension.',
+        };
+      }
+    }
+  }
+
+  /**
+   * Parse raw input into exact character slices so the visual overlay matches the <input> 1:1.
+   */
+  function parseHeader(raw) {
+    const tokens = [];
+    const segments = [];
+
+    // Allow users to paste a full "Cache-Control: ..." line without breaking alignment
+    let cursor = 0;
+    const prefixMatch = raw.match(/^(\s*cache-control\s*:\s*)/i);
+    if (prefixMatch) {
+      segments.push({ type: 'prefix', text: prefixMatch[1] });
+      cursor = prefixMatch[1].length;
+    }
+
+    const rest = raw.slice(cursor);
+    let i = 0;
+    let tokenIndex = 0;
+
+    while (i < rest.length) {
+      // Capture leading whitespace or commas
+      const sepStart = i;
+      while (i < rest.length && (rest[i] === ',' || /\s/.test(rest[i]))) {
+        i++;
+      }
+      if (i > sepStart) {
+        segments.push({ type: 'sep', text: rest.slice(sepStart, i) });
+      }
+      if (i >= rest.length) break;
+
+      // Capture directive (respecting quoted values)
+      const tokStart = i;
+      let inQuotes = false;
+      while (i < rest.length) {
+        const ch = rest[i];
+        if (ch === '"') {
+          inQuotes = !inQuotes;
+          i++;
+        } else if (!inQuotes && ch === ',') {
+          break;
+        } else {
+          i++;
+        }
+      }
+
+      // Trim trailing whitespace from token back into a trailing separator
+      let tokEnd = i;
+      while (tokEnd > tokStart && /\s/.test(rest[tokEnd - 1])) {
+        tokEnd--;
+      }
+
+      const tokenText = rest.slice(tokStart, tokEnd);
+      if (tokenText.length > 0) {
+        const eqIdx = tokenText.indexOf('=');
+        const name = (eqIdx === -1 ? tokenText : tokenText.slice(0, eqIdx)).trim();
+        let val = eqIdx === -1 ? null : tokenText.slice(eqIdx + 1).trim();
+        if (val && val.startsWith('"') && val.endsWith('"') && val.length >= 2) {
+          val = val.slice(1, -1);
+        }
+
+        const info = explainDirective(name, val);
+        const tokenObj = {
+          index: tokenIndex++,
+          raw: tokenText,
+          name: name.toLowerCase(),
+          value: val,
+          secs: parseDeltaSeconds(val),
+          ...info,
+        };
+        tokens.push(tokenObj);
+        segments.push({ type: 'token', text: tokenText, token: tokenObj });
+      }
+
+      if (tokEnd < i) {
+        segments.push({ type: 'sep', text: rest.slice(tokEnd, i) });
+      }
+    }
+
+    return { segments, tokens };
+  }
+
+  /**
+   * Build a calm, accurate one-sentence plain-English synthesis plus any conflict note.
+   */
+  function synthesize(tokens) {
+    if (tokens.length === 0) {
+      return {
+        summary: 'Type or paste any Cache-Control header above to see how browsers and CDNs handle it.',
+        note: '',
+      };
+    }
+
+    const map = new Map();
+    for (const t of tokens) {
+      if (!map.has(t.name)) map.set(t.name, t);
+    }
+
+    const has = (k) => map.has(k);
+    const validSecs = (k) => {
+      const t = map.get(k);
+      return t && typeof t.secs === 'number' && !Number.isNaN(t.secs) ? t.secs : null;
+    };
+
+    const notes = [];
+    if (has('public') && has('private')) {
+      notes.push('Conflict: public and private contradict each other; private takes precedence.');
+    }
+    if (has('no-store')) {
+      const overridden = ['public', 'private', 'max-age', 's-maxage', 'immutable', 'stale-while-revalidate', 'stale-if-error'].filter(has);
+      const redundant = ['no-cache', 'must-revalidate', 'proxy-revalidate'].filter(has);
+      const formatList = (items) => items.length <= 2
+        ? items.join(' and ')
+        : `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]}`;
+
+      if (overridden.length > 0 && redundant.length > 0) {
+        notes.push(`Note: no-store prevents all storage, overriding ${formatList(overridden)} and making ${formatList(redundant)} redundant.`);
+      } else if (overridden.length > 0) {
+        notes.push(`Note: no-store prevents all storage, overriding ${formatList(overridden)}.`);
+      } else if (redundant.length > 0) {
+        notes.push(`Note: no-store prevents all storage, making ${formatList(redundant)} redundant.`);
+      }
+    }
+    if (has('private') && has('s-maxage')) {
+      notes.push('Note: private forbids shared caches from storing, so s-maxage has no effect.');
+    }
+    if (has('no-cache') && validSecs('max-age') > 0 && !has('no-store')) {
+      notes.push('Note: no-cache forces revalidation on every request even while max-age is set.');
+    }
+    if (has('no-cache') && has('must-revalidate') && !has('no-store')) {
+      notes.push('Note: no-cache already forces revalidation on every request, making must-revalidate redundant.');
+    }
+
+    if (has('no-store')) {
+      const extra = has('no-transform') ? ' Intermediaries cannot modify the payload.' : '';
+      return {
+        summary: `Never stored by any browser, CDN, or proxy; every request fetches fresh from the origin.${extra}`,
+        note: notes.join(' '),
+      };
+    }
+
+    const isPrivate = has('private');
+    const maxAge = validSecs('max-age');
+    const sMaxAge = validSecs('s-maxage');
+    const swr = validSecs('stale-while-revalidate');
+    const sie = validSecs('stale-if-error');
+    const isNoCache = has('no-cache');
+    const isImmutable = has('immutable');
+    const isMustReval = has('must-revalidate');
+
+    if (isNoCache) {
+      const where = isPrivate ? 'only in the user\u2019s browser' : 'by browsers and CDNs';
+      return {
+        summary: `Stored ${where}, but revalidated with the origin server on every request before reuse.`,
+        note: notes.join(' '),
+      };
+    }
+
+    let summary = '';
+
+    if (isPrivate) {
+      if (maxAge !== null && maxAge > 0) {
+        summary = `Cached only in the user\u2019s browser for ${formatDuration(maxAge)}`;
+      } else if (maxAge === 0) {
+        summary = 'Stored only in the user\u2019s browser and revalidated on every request';
+      } else {
+        summary = 'Restricted to the user\u2019s browser cache; shared CDNs and proxies must not store it';
+      }
+    } else if (sMaxAge !== null && maxAge !== null && sMaxAge !== maxAge) {
+      summary = `Cached by browsers for ${formatDuration(maxAge)} and by CDNs for ${formatDuration(sMaxAge)}`;
+    } else if (sMaxAge !== null) {
+      summary = `Cached by shared CDNs for ${formatDuration(sMaxAge)}`;
+    } else if (maxAge !== null && maxAge > 0) {
+      summary = `Cached by browsers and CDNs for ${formatDuration(maxAge)}`;
+    } else if (maxAge === 0) {
+      summary = 'Stored by caches, but immediately stale and revalidated before reuse';
+    } else if (has('public')) {
+      summary = 'Allowed in both browser and shared CDN caches using heuristic freshness';
+    } else {
+      summary = 'Applies custom or auxiliary caching rules without an explicit freshness lifetime';
+    }
+
+    const hasPositiveTtl = (maxAge !== null && maxAge > 0) || (sMaxAge !== null && sMaxAge > 0);
+    const clauses = [];
+    if (isImmutable && hasPositiveTtl) {
+      clauses.push('never revalidated on reload');
+    }
+    if (swr !== null && swr > 0) {
+      clauses.push(`then served stale for up to ${formatDuration(swr)} while revalidating`);
+    } else if (hasPositiveTtl) {
+      if (isMustReval) {
+        clauses.push('then strictly revalidated with the origin before reuse');
+      } else {
+        clauses.push('then revalidated with the origin on the next request');
+      }
+    }
+    if (sie !== null && sie > 0) {
+      clauses.push(`with a ${formatDuration(sie)} fallback if the origin errors`);
+    }
+
+    if (clauses.length > 0) {
+      summary += `, ${clauses.join(', ')}.`;
+    } else {
+      summary += '.';
+    }
+
+    return { summary, note: notes.join(' ') };
+  }
+
+  // DOM references
+  const explainerEl = document.querySelector('.explainer');
+  const headerDisplayEl = document.getElementById('header-display');
+  const headerInputEl = document.getElementById('header-input');
+  const diagramShellEl = document.getElementById('diagram-shell');
+  const diagramSvgEl = document.getElementById('diagram-svg');
+  const annotationsEl = document.getElementById('annotations');
+  const synthesisTextEl = document.getElementById('synthesis-text');
+  const synthesisNoteEl = document.getElementById('synthesis-note');
+  const synthesisFactEl = document.getElementById('synthesis-fact');
+  const timelineEl = document.getElementById('timeline');
+  const presetsEl = document.getElementById('presets');
+  const liveAnnouncerEl = document.getElementById('live-announcer');
+
+  let currentTokens = [];
+  let urlSyncTimer = null;
+  let layoutRafId = null;
+
+  function scheduleLayout() {
+    if (layoutRafId !== null) cancelAnimationFrame(layoutRafId);
+    layoutRafId = requestAnimationFrame(() => {
+      layoutRafId = null;
+      layoutDiagram();
+    });
+  }
+
+  function announce(message) {
+    liveAnnouncerEl.textContent = '';
+    requestAnimationFrame(() => {
+      liveAnnouncerEl.textContent = message;
+    });
+  }
+
+  function setActiveIndex(index) {
+    if (index === null || index === undefined) {
+      delete explainerEl.dataset.activeIndex;
+    } else {
+      explainerEl.dataset.activeIndex = String(index);
+    }
+
+    headerDisplayEl.querySelectorAll('.token').forEach((el) => {
+      el.dataset.active = String(el.dataset.index === String(index));
+    });
+    annotationsEl.querySelectorAll('.annotation').forEach((el) => {
+      el.dataset.active = String(el.dataset.index === String(index));
+    });
+    diagramSvgEl.querySelectorAll('.bracket-group').forEach((el) => {
+      el.dataset.active = String(el.dataset.index === String(index));
+    });
+    timelineEl.querySelectorAll('.timeline-seg').forEach((el) => {
+      el.dataset.active = String(el.dataset.index === String(index));
+    });
+  }
+
+  // TODO(baseline/text-fit): Remove supportsTextFit guard and applyTextFitFallback().
+  const supportsTextFit =
+    typeof CSS !== 'undefined' &&
+    typeof CSS.supports === 'function' &&
+    CSS.supports('text-fit', 'shrink per-line-all 40%');
+
+  function updateFontScale() {
+    if (window.innerWidth < 760) {
+      document.documentElement.style.removeProperty('--text-fit-scale');
+    }
+  }
+
+  /**
+   * Fallback for browsers without CSS `text-fit: shrink per-line-all 45%`
+   * (e.g. Firefox, Safari): measure unscaled width vs. container and set `--text-fit-scale`.
+   */
+  function applyTextFitFallback() {
+    if (supportsTextFit || window.innerWidth < 760) {
+      document.documentElement.style.removeProperty('--text-fit-scale');
+      return;
+    }
+    document.documentElement.style.removeProperty('--text-fit-scale');
+    const available = explainerEl.clientWidth;
+    const natural = headerDisplayEl.scrollWidth;
+    if (available > 0 && natural > available) {
+      const scale = Math.max(0.4, available / natural);
+      document.documentElement.style.setProperty('--text-fit-scale', scale.toFixed(4));
+    }
+  }
+
+  const presetButtons = [];
+
+  function initPresets() {
+    presetsEl.innerHTML = '';
+    for (const preset of PRESETS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'preset-btn';
+      btn.textContent = preset.label;
+      btn.dataset.value = preset.value.toLowerCase();
+      btn.addEventListener('click', () => {
+        headerInputEl.value = preset.value;
+        render(preset.value, { syncUrl: true });
+        announce(`Loaded ${preset.label} preset.`);
+      });
+      presetButtons.push(btn);
+      presetsEl.appendChild(btn);
+    }
+  }
+
+  function updateActivePreset(currentValue) {
+    const normalized = currentValue.trim().toLowerCase();
+    for (const btn of presetButtons) {
+      if (btn.dataset.value === normalized) {
+        btn.setAttribute('aria-current', 'true');
+      } else {
+        btn.removeAttribute('aria-current');
+      }
+    }
+  }
+
+  const DIRECTIVE_ROLES = {
+    public: 'scope',
+    private: 'scope',
+    'max-age': 'freshness',
+    's-maxage': 'freshness',
+    immutable: 'freshness',
+    'stale-while-revalidate': 'stale',
+    'stale-if-error': 'stale',
+    'no-cache': 'revalidate',
+    'must-revalidate': 'revalidate',
+    'proxy-revalidate': 'revalidate',
+    'must-understand': 'revalidate',
+    'no-store': 'restrict',
+    'no-transform': 'restrict',
+  };
+
+  const DIRECTIVE_NAME_RE = /\b(stale-while-revalidate|stale-if-error|must-revalidate|proxy-revalidate|must-understand|no-transform|no-store|no-cache|s-maxage|immutable|max-age|private|public)\b/g;
+
+  function renderRichNote(el, text) {
+    el.textContent = '';
+    let lastIdx = 0;
+    for (const match of text.matchAll(DIRECTIVE_NAME_RE)) {
+      const idx = match.index;
+      if (idx > lastIdx) {
+        el.appendChild(document.createTextNode(text.slice(lastIdx, idx)));
+      }
+      const code = document.createElement('code');
+      code.className = 'inline-code';
+      code.dataset.role = DIRECTIVE_ROLES[match[0]] || 'unknown';
+      code.textContent = match[0];
+      el.appendChild(code);
+      lastIdx = idx + match[0].length;
+    }
+    if (lastIdx < text.length) {
+      el.appendChild(document.createTextNode(text.slice(lastIdx)));
+    }
+  }
+
+  /**
+   * Mark valid directives that are superseded or made redundant by stronger directives.
+   */
+  function markDiagnostics(tokens) {
+    const names = new Set(tokens.map((t) => t.name));
+    const hasNoStore = names.has('no-store');
+    const hasPrivate = names.has('private');
+    const hasNoCache = names.has('no-cache');
+    const seen = new Set();
+
+    const overriddenByNoStore = new Set([
+      'public', 'private', 'max-age', 's-maxage', 'immutable',
+      'stale-while-revalidate', 'stale-if-error',
+      'no-cache', 'must-revalidate', 'proxy-revalidate',
+    ]);
+    const overriddenByPrivate = new Set(['public', 's-maxage', 'proxy-revalidate']);
+
+    for (const tok of tokens) {
+      if (tok.diagnostic === 'error') continue;
+      if (seen.has(tok.name)) {
+        tok.diagnostic = 'superseded';
+      } else if (hasNoStore && overriddenByNoStore.has(tok.name)) {
+        tok.diagnostic = 'superseded';
+      } else if (hasPrivate && overriddenByPrivate.has(tok.name)) {
+        tok.diagnostic = 'superseded';
+      } else if (hasNoCache && tok.name === 'must-revalidate') {
+        tok.diagnostic = 'superseded';
+      }
+      seen.add(tok.name);
+    }
+  }
+
+  /**
+   * Real-world HTTP Archive fun facts (Dec 2026 mobile crawl sample, % of Cache-Control responses).
+   */
+  function getArchiveFact(tokens) {
+    if (tokens.length === 0) return null;
+
+    const map = new Map();
+    for (const t of tokens) {
+      if (!map.has(t.name)) map.set(t.name, t);
+    }
+    const has = (k) => map.has(k);
+    const secs = (k) => {
+      const t = map.get(k);
+      return t && typeof t.secs === 'number' && !Number.isNaN(t.secs) ? t.secs : null;
+    };
+
+    // Normalized sorted key for exact header-combination matches
+    const normalizedSet = [...new Set(tokens.map((t) => (t.value !== null ? `${t.name}=${t.value}` : t.name)))].sort().join(',');
+
+    if (normalizedSet === 'immutable,max-age=31536000,public') {
+      return 'The #1 most common Cache-Control header on the web — 5.3% of responses.';
+    }
+    if (normalizedSet === 'must-revalidate,no-cache,no-store') {
+      return 'Seen on 7.8% of responses (counting spacing variants) — mostly from legacy server defaults.';
+    }
+    if (normalizedSet === 'must-revalidate,no-cache') {
+      return 'Seen on 4.7% of responses across the web.';
+    }
+    if (normalizedSet === 'no-cache') {
+      return '30.4% of responses include no-cache, and 3.0% send it on its own.';
+    }
+    if (normalizedSet === 'no-store') {
+      return '21.3% of responses include no-store, though only 0.9% send it cleanly by itself.';
+    }
+
+    // Notable legacy / TTL / directive easter eggs
+    if (has('post-check') || has('pre-check')) {
+      return 'Still sent on 1.2% of web responses 25+ years after IE5 — mostly from PHP\u2019s default session limiter.';
+    }
+    const maxAge = secs('max-age');
+    if (maxAge === 31557600) {
+      return '31,557,600 seconds is 1 Julian year (365.25 days) — used on 0.8% of responses.';
+    }
+    if (maxAge === 315360000) {
+      return '10 years — a classic \u201ccache forever\u201d TTL sent on 1.7% of responses.';
+    }
+    if (has('stale-while-revalidate')) {
+      return 'stale-while-revalidate appears on 3.0% of responses across the web.';
+    }
+    if (has('stale-if-error')) {
+      return 'stale-if-error appears on 1.3% of responses across the web.';
+    }
+    if (maxAge === 31536000) {
+      return 'A 1-year max-age is the web\u2019s favorite long-term TTL — 18.5% of responses.';
+    }
+    if (has('immutable')) {
+      return 'immutable appears on 11.1% of responses across the web.';
+    }
+    if (has('s-maxage')) {
+      return 's-maxage appears on 4.4% of responses across the web.';
+    }
+    if (maxAge === 2592000) {
+      return 'A 30-day max-age appears on 5.9% of responses.';
+    }
+    if (maxAge === 86400) {
+      return 'A 1-day max-age appears on 5.3% of responses.';
+    }
+    if (maxAge === 604800) {
+      return 'A 7-day max-age appears on 3.6% of responses.';
+    }
+    if (maxAge === 3600) {
+      return 'A 1-hour max-age appears on 2.9% of responses.';
+    }
+    if (maxAge === 0) {
+      return 'max-age=0 appears on 10.7% of responses.';
+    }
+
+    return null;
+  }
+
+  /**
+   * Render a hairline relative lifecycle timeline when positive time windows exist.
+   */
+  function renderTimeline(tokens) {
+    timelineEl.innerHTML = '';
+
+    const map = new Map();
+    for (const t of tokens) {
+      if (!map.has(t.name)) map.set(t.name, t);
+    }
+
+    const has = (k) => map.has(k);
+    const validSecs = (k) => {
+      const t = map.get(k);
+      return t && typeof t.secs === 'number' && !Number.isNaN(t.secs) ? t.secs : null;
+    };
+
+    if (has('no-store') || has('no-cache')) {
+      timelineEl.hidden = true;
+      return;
+    }
+
+    const isPrivate = has('private');
+    const maxAge = validSecs('max-age');
+    const sMaxAge = isPrivate ? null : validSecs('s-maxage');
+    const swr = validSecs('stale-while-revalidate');
+    const sie = validSecs('stale-if-error');
+    const isImmutable = has('immutable');
+
+    const hasPositiveTime = (maxAge > 0) || (sMaxAge > 0) || (swr > 0) || (sie > 0);
+    if (!hasPositiveTime) {
+      timelineEl.hidden = true;
+      return;
+    }
+
+    // Build either 1 unified track or 2 parallel tracks (Browser vs CDN)
+    const tracks = [];
+    if (isPrivate) {
+      tracks.push({ scope: 'Browser', fresh: maxAge ?? 0, freshTok: map.get('max-age'), swr, sie });
+      tracks.push({ scope: 'CDN / shared cache', bypass: true, bypassTok: map.get('private') });
+    } else if (sMaxAge !== null && maxAge !== null && sMaxAge !== maxAge) {
+      tracks.push({ scope: 'Browser', fresh: maxAge, freshTok: map.get('max-age'), swr, sie });
+      tracks.push({ scope: 'CDN / shared cache', fresh: sMaxAge, freshTok: map.get('s-maxage'), swr, sie });
+    } else if (sMaxAge !== null) {
+      tracks.push({ scope: 'CDN / shared cache', fresh: sMaxAge, freshTok: map.get('s-maxage'), swr, sie });
+    } else {
+      tracks.push({ scope: 'Browser & CDN', fresh: maxAge ?? 0, freshTok: map.get('max-age'), swr, sie });
+    }
+
+    const swrTok = map.get('stale-while-revalidate');
+    const sieTok = map.get('stale-if-error');
+    const revalTok = map.get('must-revalidate') || map.get('proxy-revalidate');
+
+    const logWeight = (secs) => Math.max(1.2, Math.log10(secs + 10));
+
+    for (const track of tracks) {
+      const trackEl = document.createElement('div');
+      trackEl.className = 'timeline-track';
+
+      const scopeEl = document.createElement('span');
+      scopeEl.className = 'timeline-scope';
+      scopeEl.textContent = track.scope;
+
+      const barEl = document.createElement('div');
+      barEl.className = 'timeline-bar';
+
+      const segs = [];
+      let cursor = 0;
+
+      if (track.bypass) {
+        segs.push({
+          kind: 'bypass',
+          label: 'Not stored · always origin',
+          tick: '0',
+          weight: 1,
+          index: track.bypassTok ? track.bypassTok.index : null,
+        });
+      } else {
+        if (track.fresh > 0) {
+          segs.push({
+            kind: 'fresh',
+            label: isImmutable ? `Fresh · immutable · ${formatShortDuration(track.fresh)}` : `Fresh · ${formatShortDuration(track.fresh)}`,
+            tick: '0',
+            weight: logWeight(track.fresh),
+            index: track.freshTok ? track.freshTok.index : null,
+          });
+          cursor += track.fresh;
+        }
+
+        if (track.swr > 0) {
+          segs.push({
+            kind: 'stale',
+            label: `Stale grace · +${formatShortDuration(track.swr)}`,
+            tick: cursor === 0 ? '0' : `+${formatShortDuration(cursor)}`,
+            weight: logWeight(track.swr),
+            index: swrTok ? swrTok.index : null,
+          });
+          cursor += track.swr;
+        }
+
+        if (track.sie > 0 && (track.swr === null || track.sie > track.swr)) {
+          const extraSie = track.swr > 0 ? track.sie - track.swr : track.sie;
+          segs.push({
+            kind: 'error',
+            label: `On error · +${formatShortDuration(track.sie)}`,
+            tick: cursor === 0 ? '0' : `+${formatShortDuration(cursor)}`,
+            weight: Math.max(1.1, logWeight(extraSie) * 0.85),
+            index: sieTok ? sieTok.index : null,
+          });
+          cursor += extraSie;
+        }
+
+        segs.push({
+          kind: 'revalidate',
+          label: has('must-revalidate') ? 'Must revalidate' : 'Revalidate',
+          tick: cursor === 0 ? '0' : `+${formatShortDuration(cursor)}`,
+          weight: 1.35,
+          index: revalTok ? revalTok.index : null,
+        });
+      }
+
+      for (const seg of segs) {
+        const segEl = document.createElement('div');
+        segEl.className = 'timeline-seg';
+        segEl.dataset.kind = seg.kind;
+        segEl.style.flex = `${seg.weight.toFixed(2)} 1 0%`;
+        if (seg.index !== null) {
+          segEl.dataset.index = String(seg.index);
+          segEl.addEventListener('pointerenter', () => setActiveIndex(seg.index));
+          segEl.addEventListener('pointerleave', () => setActiveIndex(null));
+        }
+
+        const labelEl = document.createElement('span');
+        labelEl.className = 'timeline-seg-label';
+        labelEl.textContent = seg.label;
+
+        const lineEl = document.createElement('span');
+        lineEl.className = 'timeline-seg-line';
+        lineEl.setAttribute('aria-hidden', 'true');
+
+        const tickEl = document.createElement('span');
+        tickEl.className = 'timeline-seg-tick';
+        tickEl.textContent = seg.tick;
+
+        segEl.append(labelEl, lineEl, tickEl);
+        barEl.appendChild(segEl);
+      }
+
+      trackEl.append(scopeEl, barEl);
+      timelineEl.appendChild(trackEl);
+    }
+
+    timelineEl.hidden = false;
+  }
+
+  function render(raw, { syncUrl = true } = {}) {
+    updateFontScale(raw);
+
+    const { segments, tokens } = parseHeader(raw);
+    markDiagnostics(tokens);
+    currentTokens = tokens;
+
+    // 1. Render color-coded display layer
+    headerDisplayEl.innerHTML = '';
+    if (raw.length === 0) {
+      headerDisplayEl.textContent = '\u00a0';
+    } else {
+      for (const seg of segments) {
+        const span = document.createElement('span');
+        if (seg.type === 'token') {
+          span.className = 'token';
+          span.dataset.role = seg.token.role;
+          span.dataset.index = String(seg.token.index);
+          if (seg.token.diagnostic) {
+            span.dataset.diagnostic = seg.token.diagnostic;
+          }
+          span.textContent = seg.text;
+        } else if (seg.type === 'prefix') {
+          span.className = 'token-prefix';
+          span.textContent = seg.text;
+        } else {
+          span.className = 'token-sep';
+          span.textContent = seg.text;
+        }
+        headerDisplayEl.appendChild(span);
+      }
+    }
+
+    // 2. Render annotation list items
+    annotationsEl.innerHTML = '';
+    for (const tok of tokens) {
+      const li = document.createElement('li');
+      li.className = 'annotation';
+      li.dataset.role = tok.role;
+      li.dataset.index = String(tok.index);
+      if (tok.diagnostic) {
+        li.dataset.diagnostic = tok.diagnostic;
+      }
+
+      const dot = document.createElement('span');
+      dot.className = 'annotation-dot';
+      dot.setAttribute('aria-hidden', 'true');
+
+      const content = document.createElement('div');
+      content.className = 'annotation-content';
+
+      const tokLabel = document.createElement('span');
+      tokLabel.className = 'annotation-token';
+      tokLabel.textContent = tok.raw;
+
+      const title = document.createElement('p');
+      title.className = 'annotation-title';
+      title.textContent = tok.title;
+
+      const body = document.createElement('p');
+      body.className = 'annotation-body';
+      body.textContent = tok.body;
+
+      content.append(tokLabel, title, body);
+      li.append(dot, content);
+
+      li.addEventListener('pointerenter', () => setActiveIndex(tok.index));
+      li.addEventListener('pointerleave', () => setActiveIndex(null));
+
+      annotationsEl.appendChild(li);
+    }
+
+    // 3. Render synthesis + at most one secondary line (actionable Note takes priority over Fact)
+    const { summary, note } = synthesize(tokens);
+    synthesisTextEl.textContent = summary;
+    if (note) {
+      renderRichNote(synthesisNoteEl, note);
+      synthesisNoteEl.hidden = false;
+      synthesisFactEl.textContent = '';
+      synthesisFactEl.hidden = true;
+    } else {
+      synthesisNoteEl.textContent = '';
+      synthesisNoteEl.hidden = true;
+      const fact = getArchiveFact(tokens);
+      if (fact) {
+        renderRichNote(synthesisFactEl, `Fact: ${fact}`);
+        const src = document.createElement('cite');
+        src.className = 'synthesis-fact-source';
+        src.append(' (');
+        const link = document.createElement('a');
+        link.href = 'https://httparchive.org';
+        link.rel = 'noopener';
+        link.textContent = 'HTTP Archive';
+        src.append(link, ', Dec 2026)');
+        synthesisFactEl.appendChild(src);
+        synthesisFactEl.hidden = false;
+      } else {
+        synthesisFactEl.textContent = '';
+        synthesisFactEl.hidden = true;
+      }
+    }
+
+    // 4. Render relative lifecycle timeline
+    renderTimeline(tokens);
+
+    // 5. Update active preset underline
+    updateActivePreset(raw);
+
+    // 6. Measure & draw SVG brackets (coalesced to a single rAF)
+    scheduleLayout();
+
+    // 6. Debounced URL sync
+    if (syncUrl) {
+      clearTimeout(urlSyncTimer);
+      urlSyncTimer = setTimeout(() => {
+        const url = new URL(window.location.href);
+        const trimmed = raw.trim();
+        if (!trimmed || trimmed === DEFAULT_HEADER) {
+          url.searchParams.delete('cache-control');
+        } else {
+          url.searchParams.set('cache-control', trimmed);
+        }
+        window.history.replaceState(null, '', url.toString());
+      }, 150);
+    }
+  }
+
+  /**
+   * Measure token geometry and draw crisp Reed-Kellogg SVG brackets on desktop,
+   * or seamlessly fall back to the dot-anchored vertical ledger on mobile / wrapped headers.
+   */
+  function layoutDiagram() {
+    const tokenEls = Array.from(headerDisplayEl.querySelectorAll('.token'));
+    const annotationEls = Array.from(annotationsEl.querySelectorAll('.annotation'));
+
+    if (tokenEls.length === 0) {
+      const desktopMode = window.innerWidth >= 760 ? 'brackets' : 'ledger';
+      diagramShellEl.dataset.mode = desktopMode;
+      explainerEl.dataset.layout = desktopMode;
+      diagramSvgEl.innerHTML = '';
+      diagramShellEl.style.height = '';
+      return;
+    }
+
+    const isNarrowViewport = window.innerWidth < 760;
+    const tooManyTokens = tokenEls.length > 5;
+
+    if (!isNarrowViewport && !tooManyTokens) {
+      // Always reset both layout and diagram mode to full-width single-line before measuring
+      // so transitioning from wrapped ledger back to single-line brackets is 100% reversible.
+      explainerEl.dataset.layout = 'brackets';
+      diagramShellEl.dataset.mode = 'brackets';
+      applyTextFitFallback();
+    }
+
+    // Detect if the header still overflows or wraps even after text-fit (40% floor)
+    const availableWidth = explainerEl.clientWidth;
+    const shellRect = diagramShellEl.getBoundingClientRect();
+    const firstTop = tokenEls[0].getBoundingClientRect().top;
+    const wraps = tokenEls.some((el) => Math.abs(el.getBoundingClientRect().top - firstTop) > 10);
+    const lastTokenRight = tokenEls[tokenEls.length - 1].getBoundingClientRect().right;
+    const firstTokenLeft = tokenEls[0].getBoundingClientRect().left;
+    const overflows = (lastTokenRight - firstTokenLeft) > availableWidth + 6;
+
+    if (isNarrowViewport || tooManyTokens || wraps || overflows) {
+      diagramShellEl.dataset.mode = 'ledger';
+      explainerEl.dataset.layout = 'ledger';
+      diagramSvgEl.innerHTML = '';
+      diagramShellEl.style.height = '';
+      annotationEls.forEach((el) => {
+        el.style.left = '';
+        el.style.top = '';
+        el.style.width = '';
+      });
+      return;
+    }
+
+    // Desktop inline Reed-Kellogg bracket mode
+    diagramShellEl.dataset.mode = 'brackets';
+    explainerEl.dataset.layout = 'brackets';
+
+    const shellWidth = shellRect.width;
+    const n = tokenEls.length;
+    const colGap = 24;
+    const maxColWidth = Math.min(250, Math.floor((shellWidth - colGap * (n - 1)) / n));
+    const minColWidth = Math.min(185, maxColWidth);
+
+    // Measure each token's x0..x1 relative to diagramShell
+    const spans = tokenEls.map((el, i) => {
+      const r = el.getBoundingClientRect();
+      const x0 = r.left - shellRect.left;
+      const x1 = r.right - shellRect.left;
+      const mid = (x0 + x1) / 2;
+      const desiredWidth = Math.max(minColWidth, Math.min(maxColWidth, Math.max(x1 - x0, 210)));
+      return {
+        index: i,
+        role: currentTokens[i].role,
+        x0,
+        x1,
+        mid,
+        colWidth: desiredWidth,
+      };
+    });
+
+    // Compute collision-free left positions for annotation blocks, anchored near their token's bracket
+    const placements = spans.map((s) => {
+      // Align left edge of annotation near token start (like comp-2) or centered on midpoint for wide tokens
+      const preferLeft = s.x1 - s.x0 > s.colWidth ? s.mid - 16 : s.x0;
+      return {
+        ...s,
+        left: Math.max(0, Math.min(shellWidth - s.colWidth, preferLeft)),
+      };
+    });
+
+    // Forward pass: push overlapping annotations to the right
+    for (let i = 1; i < placements.length; i++) {
+      const prev = placements[i - 1];
+      const minLeft = prev.left + prev.colWidth + colGap;
+      if (placements[i].left < minLeft) {
+        placements[i].left = minLeft;
+      }
+    }
+
+    // Backward pass: if the rightmost pushed past shellWidth, pull back gently
+    const last = placements[placements.length - 1];
+    if (last.left + last.colWidth > shellWidth) {
+      last.left = Math.max(0, shellWidth - last.colWidth);
+      for (let i = placements.length - 2; i >= 0; i--) {
+        const next = placements[i + 1];
+        const maxLeft = next.left - placements[i].colWidth - colGap;
+        if (placements[i].left > maxLeft) {
+          placements[i].left = Math.max(0, maxLeft);
+        }
+      }
+    }
+
+    // Stepped stem depths (matching comp-2's signature Reed-Kellogg stair-step rhythm)
+    const bracketY = 12;
+    const baseStem = 46;
+    const stepDelta = n <= 3 ? 28 : 22;
+
+    const svgNS = 'http://www.w3.org/2000/svg';
+    diagramSvgEl.innerHTML = '';
+
+    // Pass 1 (writes): position every annotation before reading any heights
+    const dotYs = placements.map((_, i) => bracketY + baseStem + i * stepDelta);
+    placements.forEach((p, i) => {
+      const annEl = annotationEls[i];
+      annEl.style.width = `${p.colWidth}px`;
+      annEl.style.left = `${p.left}px`;
+      annEl.style.top = `${dotYs[i] + 14}px`;
+    });
+
+    // Pass 2 (reads): measure heights in one batch to avoid read/write layout thrashing
+    let maxBottom = 0;
+    placements.forEach((_, i) => {
+      maxBottom = Math.max(maxBottom, dotYs[i] + 14 + annotationEls[i].offsetHeight);
+    });
+
+    placements.forEach((p, i) => {
+      const dotY = dotYs[i];
+
+      // Anchor dot X: stays directly under token midpoint if inside the annotation column,
+      // otherwise makes a crisp 90-degree orthogonal jog into the annotation's left-aligned anchor
+      const anchorX = (p.mid >= p.left + 2 && p.mid <= p.left + p.colWidth - 20)
+        ? p.mid
+        : p.left + 4;
+
+      const colorVar = `var(${ROLE_COLORS[p.role] || '--role-unknown'})`;
+      const isSuperseded = currentTokens[i].diagnostic === 'superseded';
+      const g = document.createElementNS(svgNS, 'g');
+      g.setAttribute('class', 'bracket-group');
+      g.dataset.index = String(p.index);
+      if (isSuperseded) {
+        g.setAttribute('opacity', '0.62');
+      }
+
+      // Crisp U-bracket under token: M x0,0 L x0,bracketY L x1,bracketY L x1,0
+      const bx0 = Math.round(p.x0) + 0.5;
+      const bx1 = Math.round(p.x1) - 0.5;
+      const by = bracketY + 0.5;
+      const midX = Math.round(p.mid) + 0.5;
+      const ax = Math.round(anchorX) + 0.5;
+
+      const bracketPath = document.createElementNS(svgNS, 'path');
+      bracketPath.setAttribute('d', `M ${bx0} 0 L ${bx0} ${by} L ${bx1} ${by} L ${bx1} 0`);
+      bracketPath.setAttribute('fill', 'none');
+      bracketPath.setAttribute('stroke', colorVar);
+      bracketPath.setAttribute('stroke-width', '1.25');
+      bracketPath.setAttribute('stroke-linecap', 'square');
+
+      // Vertical stem (with crisp 90-degree jog if anchorX shifted)
+      const stemPath = document.createElementNS(svgNS, 'path');
+      if (Math.abs(midX - ax) > 1.5) {
+        const jogY = Math.round(bracketY + (dotY - bracketY) * 0.45) + 0.5;
+        stemPath.setAttribute('d', `M ${midX} ${by} L ${midX} ${jogY} L ${ax} ${jogY} L ${ax} ${dotY}`);
+      } else {
+        stemPath.setAttribute('d', `M ${midX} ${by} L ${midX} ${dotY}`);
+      }
+      stemPath.setAttribute('fill', 'none');
+      stemPath.setAttribute('stroke', colorVar);
+      stemPath.setAttribute('stroke-width', '1.25');
+
+      // Terminal dot
+      const dot = document.createElementNS(svgNS, 'circle');
+      dot.setAttribute('cx', String(ax));
+      dot.setAttribute('cy', String(dotY));
+      dot.setAttribute('r', '3.1');
+      dot.setAttribute('fill', colorVar);
+
+      g.append(bracketPath, stemPath, dot);
+      diagramSvgEl.appendChild(g);
+    });
+
+    const finalHeight = Math.max(210, Math.ceil(maxBottom));
+    diagramSvgEl.setAttribute('height', String(finalHeight));
+    diagramShellEl.style.height = `${finalHeight}px`;
+  }
+
+  // Random real-world HTTP Archive value button (shuffled bag so clicks never repeat immediately)
+  let randomBag = [];
+  function nextRandomHeader(current) {
+    const normalized = current.trim().toLowerCase();
+    if (randomBag.length === 0) {
+      randomBag = [...REAL_WORLD_BANK];
+      for (let i = randomBag.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [randomBag[i], randomBag[j]] = [randomBag[j], randomBag[i]];
+      }
+      if (randomBag[randomBag.length - 1].toLowerCase() === normalized) {
+        [randomBag[0], randomBag[randomBag.length - 1]] = [randomBag[randomBag.length - 1], randomBag[0]];
+      }
+    }
+    return randomBag.pop();
+  }
+
+  document.getElementById('random-btn').addEventListener('click', () => {
+    const picked = nextRandomHeader(headerInputEl.value);
+    headerInputEl.value = picked;
+    render(picked, { syncUrl: true });
+    announce(`Loaded real-world example: ${picked}`);
+  });
+
+  // Clicking the brand link resets cleanly to the default header without a full reload
+  document.getElementById('brand-link').addEventListener('click', (e) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    headerInputEl.value = DEFAULT_HEADER;
+    render(DEFAULT_HEADER, { syncUrl: true });
+    announce('Reset to default Cache-Control header.');
+  });
+
+  // Event wiring
+  headerInputEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      headerInputEl.blur();
+    }
+  });
+
+  headerInputEl.addEventListener('input', () => {
+    const clean = headerInputEl.value.replace(/[\r\n]+/g, ' ');
+    if (clean !== headerInputEl.value) {
+      const pos = headerInputEl.selectionStart;
+      headerInputEl.value = clean;
+      headerInputEl.setSelectionRange(pos, pos);
+    }
+    render(headerInputEl.value, { syncUrl: true });
+  });
+
+  // Allow clicking anywhere on the header editor to focus input
+  const headerEditorEl = document.getElementById('header-editor');
+  let lastInteractionWasPointer = false;
+
+  document.addEventListener('pointerdown', () => {
+    lastInteractionWasPointer = true;
+  }, true);
+
+  document.addEventListener('keydown', () => {
+    lastInteractionWasPointer = false;
+  }, true);
+
+  headerInputEl.addEventListener('focus', () => {
+    if (!lastInteractionWasPointer) {
+      headerEditorEl.dataset.focusModality = 'keyboard';
+    } else {
+      delete headerEditorEl.dataset.focusModality;
+    }
+  });
+
+  headerInputEl.addEventListener('blur', () => {
+    delete headerEditorEl.dataset.focusModality;
+  });
+
+  headerEditorEl.addEventListener('click', () => {
+    headerInputEl.focus();
+  });
+
+  // Press "/" anywhere outside the input to jump straight to editing
+  document.addEventListener('keydown', (e) => {
+    if (e.key === '/' && document.activeElement !== headerInputEl && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      e.preventDefault();
+      headerInputEl.focus();
+      headerInputEl.select();
+    }
+  });
+
+  // Copy shareable link — Invoker Commands with CommandEvent fallback (MWG copy-button)
+  const copyTimers = new WeakMap();
+  let lastCopyMessage = '';
+
+  function reportCopy(button, ok) {
+    const tip = button.nextElementSibling;
+    const wasShowing = button.hasAttribute('data-copied') || button.hasAttribute('data-failed');
+    clearTimeout(copyTimers.get(button));
+    button.removeAttribute('data-copied');
+    button.removeAttribute('data-failed');
+
+    // Use zero-width space on repeats so VoiceOver re-announces without shifting tooltip width
+    let message = ok ? 'Copied' : 'Copy failed';
+    if (message === lastCopyMessage) message += '\u200B';
+    lastCopyMessage = message;
+
+    if (!wasShowing) {
+      tip.textContent = '';
+      void button.offsetWidth;
+    }
+    button.setAttribute(ok ? 'data-copied' : 'data-failed', '');
+    requestAnimationFrame(() => {
+      tip.textContent = message;
+    });
+
+    copyTimers.set(button, setTimeout(() => {
+      button.removeAttribute('data-copied');
+      button.removeAttribute('data-failed');
+      tip.textContent = '';
+    }, 2000));
+  }
+
+  async function copyShareLink(button, target) {
+    const raw = target.matches('input, textarea') ? target.value : target.innerText;
+    const url = new URL(window.location.href);
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed === DEFAULT_HEADER) {
+      url.searchParams.delete('cache-control');
+    } else {
+      url.searchParams.set('cache-control', trimmed);
+    }
+
+    try {
+      await navigator.clipboard.writeText(url.toString());
+      reportCopy(button, true);
+    } catch {
+      reportCopy(button, false);
+    }
+  }
+
+  if ('CommandEvent' in window) {
+    document.addEventListener('command', (event) => {
+      if (event.command === '--copy-link') {
+        copyShareLink(event.source, event.target);
+      }
+    }, true);
+  } else {
+    // TODO(baseline/invoker-commands): Remove click fallback branch and listen only to CommandEvent.
+    document.addEventListener('click', (event) => {
+      if (event.defaultPrevented) return;
+      const button = event.target.closest('button[command="--copy-link"]');
+      if (!button) return;
+      const target = document.getElementById(button.getAttribute('commandfor'));
+      if (target) copyShareLink(button, target);
+    });
+  }
+
+  // Relayout on resize and after web fonts load
+  const handleResize = () => {
+    updateFontScale();
+    scheduleLayout();
+  };
+
+  const resizeObserver = new ResizeObserver(handleResize);
+  resizeObserver.observe(diagramShellEl);
+  window.addEventListener('resize', handleResize);
+
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(scheduleLayout);
+  }
+
+  // TODO(baseline/temporal): Remove conditional temporal-polyfill loader.
+  if (typeof Temporal === 'undefined') {
+    import('https://esm.sh/temporal-polyfill').then((module) => {
+      globalThis.Temporal = module.Temporal;
+      render(headerInputEl.value, { syncUrl: false });
+    }).catch(() => {});
+  }
+
+  // TODO(baseline/popover): Remove conditional @oddbird/popover-polyfill loader.
+  if (!Object.hasOwn(HTMLElement.prototype, 'popover')) {
+    const s = document.createElement('script');
+    s.type = 'module';
+    s.src = 'https://unpkg.com/@oddbird/popover-polyfill@latest/dist/popover.min.js';
+    document.head.appendChild(s);
+  }
+
+  // Initialize presets and load from URL (?cache-control=) or default preset
+  initPresets();
+  const params = new URLSearchParams(window.location.search);
+  const initialValue = params.get('cache-control') || DEFAULT_HEADER;
+  headerInputEl.value = initialValue;
+  render(initialValue, { syncUrl: false });
+})();

@@ -1,0 +1,73 @@
+{
+  "title": "Approve the Typographic Syntax Plate composition",
+  "question": "Pick which layout should become the north-star comp (or tell me how to combine/refine them).",
+  "options": [
+    {
+      "id": "comp-1",
+      "label": "Option 1 · Orthogonal Brackets",
+      "kicker": "DECISION COMP",
+      "lineage": "Reed–Kellogg inline sentence diagram",
+      "thesis": "Ultra-pure inline brackets with terminal dots dropping straight to three aligned columns — zero extra prose.",
+      "palette": [
+        "#fbfaf7",
+        "#161616",
+        "#1d4ed8",
+        "#047857",
+        "#b45309"
+      ],
+      "materials": [
+        "archival drafting paper",
+        "1px orthogonal brackets",
+        "terminal dots"
+      ],
+      "viewport": "Monumental centered header, bracket-and-dot stems directly under each directive, three aligned explanations, whisper-quiet preset footer.",
+      "risk": "Tight horizontal columns can feel cramped when a header has 4+ short directives.",
+      "comp": ".impeccable/mocks/comp-1.png"
+    },
+    {
+      "id": "comp-2",
+      "label": "Option 2 · Brackets + Plain-English Synthesis",
+      "kicker": "VARIATION 2",
+      "lineage": "Annotated diagram with summary line",
+      "thesis": "Pairs the inline bracket diagram with a quiet hairline-separated one-sentence summary of the combined caching effect.",
+      "palette": [
+        "#fbfaf7",
+        "#161616",
+        "#1d4ed8",
+        "#047857",
+        "#b45309"
+      ],
+      "materials": [
+        "archival drafting paper",
+        "1px brackets + 40px divider",
+        "live-edit caret cue"
+      ],
+      "viewport": "Editable centered header with caret cue, orthogonal brackets to aligned annotations, plus a calm one-line plain-English synthesis below.",
+      "risk": "Slightly more text on screen than pure directive-only minimalism.",
+      "comp": ".impeccable/mocks/comp-2.png"
+    },
+    {
+      "id": "comp-3",
+      "label": "Option 3 · Stepped Architectural Cascade",
+      "kicker": "VARIATION 3",
+      "lineage": "Stepped Reed–Kellogg syntax cascade",
+      "thesis": "Each directive drops a vertical stem to its own full-width horizontal ledger arm — effortlessly readable for 1 to 6+ directives.",
+      "palette": [
+        "#fbfaf7",
+        "#161616",
+        "#1d4ed8",
+        "#047857",
+        "#b45309"
+      ],
+      "materials": [
+        "archival drafting paper",
+        "subtle token highlight washes",
+        "stepped L-shaped leader lines"
+      ],
+      "viewport": "Monumental header with soft token tint washes and crisp stepped L-brackets descending to generous full-width single-line annotations.",
+      "risk": "Grows vertically taller when a header has many directives.",
+      "comp": ".impeccable/mocks/comp-3.png"
+    }
+  ],
+  "steer": true
+}

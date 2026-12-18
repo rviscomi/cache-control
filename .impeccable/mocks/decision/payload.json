@@ -1,0 +1,234 @@
+{
+  "title": "Choose the visual world for Cache-Control",
+  "question": "The roll assigned Braun Instrument Plate. Keep it, take Impeccable's Pick or an alternate, or re-roll.",
+  "options": [
+    {
+      "id": "assigned",
+      "label": "Braun Instrument Plate",
+      "kicker": "THE ROLL",
+      "lineage": "1960s Braun technical manuals & Dieter Rams instrument faces",
+      "thesis": "An ultra-minimal matte precision plate where the huge Cache-Control string reads like a calibrated instrument face.",
+      "palette": [
+        "#f2f2ef",
+        "#181817",
+        "#0f5cd9",
+        "#0e7c5a",
+        "#c85a12",
+        "#b42318"
+      ],
+      "materials": [
+        "matte light-gray paper",
+        "hairline technical rules",
+        "functional signal dots"
+      ],
+      "viewport": "Vast quiet matte field; one huge centered Cache-Control header with color-coded tokens, crisp hairline callout stems dropping to aligned plain-English annotations underneath, and a whisper-quiet preset strip at the bottom.",
+      "risk": "Can feel overly clinical if the typography and spacing lack warmth and generosity.",
+      "raised": [
+        {
+          "from": "paper-folds-pleats-deployable-orizuru-crane-sequence",
+          "raise": "Every annotation stays visually tethered to its exact span in one unbroken header sheet."
+        },
+        {
+          "from": "japanese-high-density-web",
+          "raise": "Zero wasted chrome — every single hairline and label earns its pixel."
+        },
+        {
+          "from": "operate-a-cutting-bench-select-rail",
+          "raise": "Tactile active-directive markers and a grounded preset rail anchor interactive state."
+        },
+        {
+          "from": "ikeda-datamatics",
+          "raise": "Tabular numeric precision for durations and uncompromising typographic sharpness."
+        }
+      ],
+      "comp": ".impeccable/mocks/decision/assigned.png"
+    },
+    {
+      "id": "model-pick",
+      "label": "Typographic Syntax Plate",
+      "kicker": "IMPECCABLE’S PICK",
+      "lineage": "Reed–Kellogg sentence diagrams & Massimo Vignelli architectural monographs",
+      "thesis": "An editorial gallery sheet where the header is diagrammed like a parsed sentence with hairline brackets underneath.",
+      "palette": [
+        "#fbfaf7",
+        "#161616",
+        "#1d4ed8",
+        "#047857",
+        "#b45309",
+        "#be123c"
+      ],
+      "materials": [
+        "archival white drafting paper",
+        "delicate orthogonal brackets",
+        "crisp semantic ink"
+      ],
+      "viewport": "Monumental centered header in warm editorial white space; fine vertical and horizontal bracket lines connect each color-coded directive directly to its plain-English explanation below.",
+      "risk": "Also the direction most minimalist typographic tools in this category land on.",
+      "comp": ".impeccable/mocks/decision/model-pick.png"
+    },
+    {
+      "id": "challenger-swiss",
+      "label": "Swiss Signal Grid",
+      "verdict": "competitive",
+      "lineage": "Swiss International Style concert posters & modular grids",
+      "thesis": "Objective neo-grotesque display syntax locked to crisp geometric color bars that anchor each directive's annotation column.",
+      "palette": [
+        "#ffffff",
+        "#111111",
+        "#e11d2a",
+        "#0055ff",
+        "#008a5c",
+        "#d97706"
+      ],
+      "materials": [
+        "unprinted poster white",
+        "solid geometric signal bars",
+        "objective grotesk type"
+      ],
+      "viewport": "Pure white poster sheet; huge flush-balanced Cache-Control syntax underlined by thick color-coded geometric bars that drop cleanly into modular explanation columns below.",
+      "case": "Fuses cleanly with color-coded syntax parts and ultra-minimal clarity; slightly bolder and more graphic than quiet reference tools.",
+      "risk": "Feels rigid if long headers wrap unevenly across the modular grid.",
+      "comp": ".impeccable/mocks/decision/challenger-swiss.png",
+      "hero": "https://impeccable.style/worlds/cards/design-canon-swiss-grid-poster-wall-hero.webp",
+      "board": "https://impeccable.style/worlds/cards/design-canon-swiss-grid-poster-wall.webp"
+    },
+    {
+      "id": "challenger-daylight",
+      "label": "Architectural Section",
+      "verdict": "competitive",
+      "lineage": "Architectural daylight section drawings",
+      "thesis": "A serene architectural section cut across the header's caching timeline, with warm limewash ground and angled leader annotations.",
+      "palette": [
+        "#f7f4ee",
+        "#1f2428",
+        "#c98a1c",
+        "#2d5a7b",
+        "#3a7d5c",
+        "#a8382b"
+      ],
+      "materials": [
+        "limewash mineral paper",
+        "charcoal section lines",
+        "warm ochre & slate ink"
+      ],
+      "viewport": "Warm architectural paper ground; monumental centered Cache-Control value above a clean section datum line with leader lines dropping to timed behavioral explanations.",
+      "case": "Maps naturally onto HTTP cache freshness lifetimes and browser-vs-CDN layers; warmer and more architectural than typical dev tools.",
+      "risk": "Angled drafting notes can crowd on narrow screens if not stacked cleanly.",
+      "comp": ".impeccable/mocks/decision/challenger-daylight.png",
+      "hero": "https://impeccable.style/worlds/cards/architecture-inhabitable-space-daylight-section-hero.webp",
+      "board": "https://impeccable.style/worlds/cards/architecture-inhabitable-space-daylight-section.webp"
+    },
+    {
+      "id": "paper-folds-pleats-deployable-orizuru-crane-sequence",
+      "label": "Orizuru Fold Sequence",
+      "verdict": "declined",
+      "lineage": "Japanese origami diagram sequences on vermilion washi",
+      "thesis": "A single vermilion paper sheet stepping through sequential folds.",
+      "palette": [
+        "#c93b2b",
+        "#f5ece2",
+        "#1c1917",
+        "#d4a017"
+      ],
+      "materials": [
+        "vermilion washi",
+        "sumi ink"
+      ],
+      "viewport": "Single square red sheet with numbered fold steps.",
+      "case": "Red ground fights multi-color directive syntax coding and reduces developer clarity.",
+      "kept": "Single-sheet continuity tying every annotation back to the unbroken header.",
+      "hero": "https://impeccable.style/worlds/cards/paper-folds-pleats-deployable-orizuru-crane-sequence-hero.webp"
+    },
+    {
+      "id": "japanese-high-density-web",
+      "label": "High-Density Mosaic",
+      "verdict": "declined",
+      "lineage": "Japanese contemporary high-density web layouts",
+      "thesis": "Dozens of hairline-boxed modules packed edge to edge.",
+      "palette": [
+        "#ffffff",
+        "#111111",
+        "#e60012",
+        "#d4d4d8"
+      ],
+      "materials": [
+        "bright white grid",
+        "utility-red tabs"
+      ],
+      "viewport": "Dense multi-column mosaic of boxed reference panels.",
+      "case": "Directly contradicts the user's explicit ultra-minimal centered-text brief.",
+      "kept": "Zero wasted chrome and crisp hairline framing.",
+      "hero": "https://impeccable.style/worlds/cards/japanese-high-density-web-hero.webp"
+    },
+    {
+      "id": "operate-a-cutting-bench-select-rail",
+      "label": "Film Cutting Bench",
+      "verdict": "declined",
+      "lineage": "16mm film editing select rails",
+      "thesis": "Perforated orange film strip over true black with grease marks.",
+      "palette": [
+        "#0a0a0a",
+        "#ff5c1a",
+        "#ffffff"
+      ],
+      "materials": [
+        "coarse film grain",
+        "punched white windows"
+      ],
+      "viewport": "Perforated horizontal select rail with hung trim bins.",
+      "case": "Single-ink orange on black cannot carry multi-color-coded directive semantics.",
+      "kept": "Tactile active state marks and grounded preset rail.",
+      "hero": "https://impeccable.style/worlds/cards/operate-a-cutting-bench-select-rail-hero.webp"
+    },
+    {
+      "id": "ikeda-datamatics",
+      "label": "Datamatics Field",
+      "verdict": "declined",
+      "lineage": "Ryoji Ikeda pure black-and-white data-sublime installations",
+      "thesis": "High-contrast monochrome barcode columns and sine lattices.",
+      "palette": [
+        "#000000",
+        "#ffffff"
+      ],
+      "materials": [
+        "pure black and white",
+        "pixel-crisp hairlines"
+      ],
+      "viewport": "Monochrome barcode field with dense tabular numerics.",
+      "case": "Strictly monochrome palette contradicts color-coded directive parts.",
+      "kept": "Tabular numeric precision for durations and typographic sharpness.",
+      "hero": "https://impeccable.style/worlds/cards/ikeda-datamatics-hero.webp"
+    }
+  ],
+  "reroll": {
+    "registers": [
+      "safer",
+      "bolder"
+    ]
+  },
+  "buildPath": {
+    "value": "comp",
+    "toggle": true
+  },
+  "canon": true,
+  "canonCard": {
+    "label": "The category standard",
+    "thesis": "Dark-mode developer inspector with color-coded header syntax and clean documentation cards below.",
+    "palette": [
+      "#0d1117",
+      "#e6edf3",
+      "#58a6ff",
+      "#3fb950",
+      "#d29922"
+    ],
+    "materials": [
+      "dark obsidian surface",
+      "subtle hairline borders",
+      "syntax-highlighted monospace"
+    ],
+    "viewport": "Centered huge syntax-highlighted Cache-Control value on dark slate with color-matched explanation blocks underneath.",
+    "risk": "Immediately familiar to developers, but visually indistinguishable from standard dev tools.",
+    "comp": ".impeccable/mocks/decision/canon.png"
+  },
+  "steer": true
+}
