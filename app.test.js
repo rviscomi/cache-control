@@ -9,6 +9,7 @@ const {
   explainDirective,
   parseHeader,
   synthesize,
+  getUseCase,
   markDiagnostics,
   getInlineDirectiveRole,
   formatDuration,
@@ -364,6 +365,54 @@ describe('buildTimelineTracks', () => {
     for (const header of ['no-store', 'public, no-cache', 'max-age=0']) {
       const { tokens } = parseHeader(header);
       assert.deepEqual(buildTimelineTracks(tokens), []);
+    }
+  });
+});
+
+describe('getUseCase', () => {
+  it('recommends content-hashed static assets for immutable headers', () => {
+    const text = getUseCase(parseHeader('public, max-age=31536000, immutable').tokens);
+    assert.match(text, /content-hashed static assets/i);
+  });
+
+  it('recommends CDN-cached HTML/media for stale-while-revalidate headers', () => {
+    const text = getUseCase(parseHeader('public, max-age=3600, stale-while-revalidate=86400').tokens);
+    assert.match(text, /CDN-cached HTML, feeds, or unhashed media/i);
+  });
+
+  it('distinguishes edge-longer s-maxage from standard max-age', () => {
+    const text = getUseCase(parseHeader('public, max-age=60, s-maxage=3600, stale-while-revalidate=86400').tokens);
+    assert.match(text, /fresh at the edge longer than in browsers/i);
+  });
+
+  it('recommends sensitive data and warns about bfcache for no-store', () => {
+    for (const header of ['no-store', 'no-cache, no-store, must-revalidate']) {
+      const text = getUseCase(parseHeader(header).tokens);
+      assert.match(text, /sensitive data/i);
+      assert.match(text, /bfcache/i);
+    }
+  });
+
+  it('distinguishes public no-cache from private no-cache', () => {
+    assert.match(
+      getUseCase(parseHeader('no-cache').tokens),
+      /HTML documents and unhashed assets/i,
+    );
+    assert.match(
+      getUseCase(parseHeader('private, no-cache').tokens),
+      /personalized HTML or authenticated API responses/i,
+    );
+  });
+
+  it('differentiates short, medium, and long max-age tiers', () => {
+    assert.match(getUseCase(parseHeader('max-age=300').tokens), /frequently updated HTML pages/i);
+    assert.match(getUseCase(parseHeader('max-age=86400').tokens), /unhashed images, media/i);
+    assert.match(getUseCase(parseHeader('public, max-age=31536000').tokens), /versioned or rarely changing static assets/i);
+  });
+
+  it('omits use-case guidance for empty, invalid, or auxiliary-only headers', () => {
+    for (const header of ['', 'max-age=14_400', 'foo=bar', 'public', 'no-transform']) {
+      assert.equal(getUseCase(parseHeader(header).tokens), '');
     }
   });
 });

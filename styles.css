@@ -847,6 +847,7 @@ html[data-custom-loading] .explainer {
   font-variant-numeric: tabular-nums;
 }
 
+.synthesis-use,
 .synthesis-note {
   margin: 0;
   font-size: 0.875rem;

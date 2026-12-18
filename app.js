@@ -628,6 +628,93 @@
     return { summary, note: notes.join(' ') };
   }
 
+  /**
+   * Suggest typical resource types / URL strategies for well-defined caching archetypes.
+   * Returns an empty string for ambiguous or auxiliary-only headers rather than guessing.
+   */
+  function getUseCase(tokens) {
+    if (tokens.length === 0 || tokens.every((t) => t.diagnostic === 'error')) {
+      return '';
+    }
+
+    const map = new Map();
+    for (const t of tokens) {
+      if (!map.has(t.name)) map.set(t.name, t);
+    }
+
+    const hasValid = (k) => {
+      const t = map.get(k);
+      return Boolean(t && t.diagnostic !== 'error');
+    };
+    const validSecs = (k) => {
+      const t = map.get(k);
+      return t && typeof t.secs === 'number' && !Number.isNaN(t.secs) ? t.secs : null;
+    };
+
+    const isPrivate = hasValid('private');
+    const maxAge = validSecs('max-age');
+    const sMaxAge = validSecs('s-maxage');
+    const swr = validSecs('stale-while-revalidate');
+    const isImmutable = hasValid('immutable');
+
+    if (hasValid('no-store')) {
+      return 'Best for sensitive data (PII, auth, checkout). Avoid on regular HTML pages\u2014it can disable back/forward cache (bfcache).';
+    }
+
+    if (hasValid('no-cache')) {
+      return isPrivate
+        ? 'Best for personalized HTML or authenticated API responses that must stay fresh.'
+        : 'Best for HTML documents and unhashed assets that need instant updates without re-downloading unchanged bytes.';
+    }
+
+    if (isPrivate) {
+      if (maxAge === 0) {
+        return 'Best for personalized HTML or authenticated API responses that must stay fresh.';
+      }
+      if (maxAge !== null && maxAge > 0) {
+        return maxAge <= 3600
+          ? 'Best for user-specific API responses or personalized pages that can be reused briefly in the browser.'
+          : 'Best for user-specific assets or account data that rarely changes and shouldn\u2019t be cached on a CDN.';
+      }
+      return 'Best for personalized or authenticated responses that must not be stored in shared CDNs.';
+    }
+
+    if (sMaxAge !== null && sMaxAge > 0) {
+      if (maxAge !== null && sMaxAge > maxAge) {
+        return 'Best for CDN-cached HTML pages or API responses that stay fresh at the edge longer than in browsers.';
+      }
+      if (maxAge === null) {
+        return 'Best for CDN-cached HTML or API responses controlled at the edge without a browser freshness window.';
+      }
+    }
+
+    const hasPositiveTtl = (maxAge !== null && maxAge > 0) || (sMaxAge !== null && sMaxAge > 0);
+
+    if (isImmutable && hasPositiveTtl) {
+      return 'Best for content-hashed static assets (JS, CSS, fonts, images) whose URLs change on every edit.';
+    }
+
+    if (swr !== null && swr > 0 && hasPositiveTtl) {
+      return 'Best for CDN-cached HTML, feeds, or unhashed media where briefly serving stale content is acceptable.';
+    }
+
+    if (maxAge === 0) {
+      return 'Best for HTML documents and unhashed assets that need instant updates without re-downloading unchanged bytes.';
+    }
+
+    if (maxAge !== null && maxAge > 0) {
+      if (maxAge >= 2592000) {
+        return 'Best for versioned or rarely changing static assets (JS, CSS, fonts, images); avoid on unhashed files you update often.';
+      }
+      if (maxAge >= 3600) {
+        return 'Best for unhashed images, media, or semi-static pages where occasional staleness is fine.';
+      }
+      return 'Best for frequently updated HTML pages, feeds, or public API responses.';
+    }
+
+    return '';
+  }
+
   const DIRECTIVE_ROLES = {
     public: 'scope',
     private: 'scope',
@@ -830,6 +917,7 @@
       explainDirective,
       parseHeader,
       synthesize,
+      getUseCase,
       markDiagnostics,
       getInlineDirectiveRole,
       buildTimelineTracks,
@@ -848,6 +936,7 @@
   const diagramSvgEl = document.getElementById('diagram-svg');
   const annotationsEl = document.getElementById('annotations');
   const synthesisTextEl = document.getElementById('synthesis-text');
+  const synthesisUseEl = document.getElementById('synthesis-use');
   const synthesisNoteEl = document.getElementById('synthesis-note');
   const synthesisFactEl = document.getElementById('synthesis-fact');
   const timelineEl = document.getElementById('timeline');
@@ -1313,12 +1402,23 @@
       annotationsEl.appendChild(li);
     }
 
-    // 3. Render synthesis + at most one secondary line (actionable Note takes priority over Fact)
+    // 3. Render synthesis, typical use-case guidance, and at most one secondary line (actionable Note takes priority over Fact)
     const { summary, note } = synthesize(tokens);
+    const useCase = getUseCase(tokens);
     const hasError = tokens.some((t) => t.diagnostic === 'error');
     headerInputEl.setAttribute('aria-invalid', hasError ? 'true' : 'false');
-    headerInputEl.setAttribute('aria-describedby', note ? 'synthesis-text synthesis-note' : 'synthesis-text');
+    const describedBy = ['synthesis-text'];
+    if (useCase) describedBy.push('synthesis-use');
+    if (note) describedBy.push('synthesis-note');
+    headerInputEl.setAttribute('aria-describedby', describedBy.join(' '));
     synthesisTextEl.textContent = summary;
+    if (useCase) {
+      synthesisUseEl.textContent = useCase;
+      synthesisUseEl.hidden = false;
+    } else {
+      synthesisUseEl.textContent = '';
+      synthesisUseEl.hidden = true;
+    }
     if (note) {
       renderRichNote(synthesisNoteEl, note, tokens);
       synthesisNoteEl.hidden = false;
