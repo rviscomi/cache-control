@@ -824,11 +824,7 @@
   function updateActivePreset(currentValue) {
     const normalized = currentValue.trim().toLowerCase();
     for (const btn of presetButtons) {
-      if (btn.dataset.value === normalized) {
-        btn.setAttribute('aria-current', 'true');
-      } else {
-        btn.removeAttribute('aria-current');
-      }
+      btn.setAttribute('aria-pressed', btn.dataset.value === normalized ? 'true' : 'false');
     }
   }
 
@@ -987,6 +983,11 @@
 
     const logWeight = (secs) => Math.max(1.2, Math.log10(secs + 10));
 
+    const caption = document.createElement('figcaption');
+    caption.className = 'visually-hidden';
+    caption.textContent = 'Relative caching lifecycle';
+    timelineEl.appendChild(caption);
+
     for (const track of tracks) {
       const trackEl = document.createElement('div');
       trackEl.className = 'timeline-track';
@@ -995,8 +996,10 @@
       scopeEl.className = 'timeline-scope';
       scopeEl.textContent = track.scope;
 
-      const barEl = document.createElement('div');
+      const barEl = document.createElement('ol');
       barEl.className = 'timeline-bar';
+      barEl.setAttribute('role', 'list');
+      barEl.setAttribute('aria-label', `${track.scope} lifecycle phases`);
 
       const segs = [];
       let cursor = 0;
@@ -1054,7 +1057,7 @@
       }
 
       for (const seg of segs) {
-        const segEl = document.createElement('div');
+        const segEl = document.createElement('li');
         segEl.className = 'timeline-seg';
         segEl.dataset.kind = seg.kind;
         segEl.style.flex = `${seg.weight.toFixed(2)} 1 0%`;
@@ -1074,7 +1077,10 @@
 
         const tickEl = document.createElement('span');
         tickEl.className = 'timeline-seg-tick';
-        tickEl.textContent = seg.tick;
+        const tickPrefix = document.createElement('span');
+        tickPrefix.className = 'visually-hidden';
+        tickPrefix.textContent = 'at ';
+        tickEl.append(tickPrefix, document.createTextNode(seg.tick));
 
         segEl.append(labelEl, lineEl, tickEl);
         barEl.appendChild(segEl);
@@ -1142,9 +1148,16 @@
       tokLabel.className = 'annotation-token';
       tokLabel.textContent = tok.raw;
 
-      const title = document.createElement('p');
+      const title = document.createElement('h3');
       title.className = 'annotation-title';
-      title.textContent = tok.title;
+      if (tok.diagnostic === 'superseded' || tok.diagnostic === 'error') {
+        const statusPrefix = document.createElement('span');
+        statusPrefix.className = 'visually-hidden';
+        statusPrefix.textContent = tok.diagnostic === 'error' ? 'Error: ' : 'Superseded: ';
+        title.append(statusPrefix, document.createTextNode(tok.title));
+      } else {
+        title.textContent = tok.title;
+      }
 
       const body = document.createElement('p');
       body.className = 'annotation-body';
@@ -1161,6 +1174,9 @@
 
     // 3. Render synthesis + at most one secondary line (actionable Note takes priority over Fact)
     const { summary, note } = synthesize(tokens);
+    const hasError = tokens.some((t) => t.diagnostic === 'error');
+    headerInputEl.setAttribute('aria-invalid', hasError ? 'true' : 'false');
+    headerInputEl.setAttribute('aria-describedby', note ? 'synthesis-text synthesis-note' : 'synthesis-text');
     synthesisTextEl.textContent = summary;
     if (note) {
       renderRichNote(synthesisNoteEl, note, tokens);
@@ -1443,7 +1459,6 @@
   headerInputEl.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      headerInputEl.blur();
     }
   });
 
@@ -1459,35 +1474,14 @@
 
   // Allow clicking anywhere on the header editor to focus input
   const headerEditorEl = document.getElementById('header-editor');
-  let lastInteractionWasPointer = false;
-
-  document.addEventListener('pointerdown', () => {
-    lastInteractionWasPointer = true;
-  }, true);
-
-  document.addEventListener('keydown', () => {
-    lastInteractionWasPointer = false;
-  }, true);
-
-  headerInputEl.addEventListener('focus', () => {
-    if (!lastInteractionWasPointer) {
-      headerEditorEl.dataset.focusModality = 'keyboard';
-    } else {
-      delete headerEditorEl.dataset.focusModality;
-    }
-  });
-
-  headerInputEl.addEventListener('blur', () => {
-    delete headerEditorEl.dataset.focusModality;
-  });
 
   headerEditorEl.addEventListener('click', () => {
     headerInputEl.focus();
   });
 
-  // Press "/" anywhere outside the input to jump straight to editing
+  // Press Cmd/Ctrl+K anywhere to jump straight to editing (avoids single-character shortcuts per WCAG 2.1.4)
   document.addEventListener('keydown', (e) => {
-    if (e.key === '/' && document.activeElement !== headerInputEl && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       headerInputEl.focus();
       headerInputEl.select();

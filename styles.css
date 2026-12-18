@@ -92,7 +92,7 @@
   --font-sans: "Hanken Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 
   /* Fluid sizing for the monumental header (matched to desktop & mobile breakpoints) */
-  --header-size: clamp(1.5rem, 2.85vw, 2.65rem);
+  --header-size: clamp(1.5rem, 0.75rem + 1.8vw, 2.65rem);
 
   color-scheme: light dark;
   accent-color: var(--ink);
@@ -153,16 +153,16 @@ body {
   text-rendering: optimizeLegibility;
 }
 
-.visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-  border: 0;
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip-path: inset(50%) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
 }
 
 /* Full-viewport editorial plate layout */
@@ -223,7 +223,7 @@ body {
 .text-action {
   appearance: none;
   background: transparent;
-  border: 1px solid var(--rule);
+  border: 1px solid var(--ink-subtle);
   border-radius: 6px;
   padding: 0.42rem 0.8rem;
   min-inline-size: 24px;
@@ -281,7 +281,7 @@ body {
   inset-inline-end: 0;
   padding: 0.3rem 0.55rem;
   border-radius: 5px;
-  border: 1px solid var(--rule);
+  border: 1px solid var(--ink-subtle);
   background: var(--bg);
   color: var(--ink);
   font-size: 0.75rem;
@@ -323,12 +323,14 @@ body {
 
 .text-action:hover {
   color: var(--ink);
-  border-color: var(--ink-subtle);
+  border-color: var(--ink);
   background-color: color-mix(in oklab, var(--ink) 4%, transparent);
 }
 
-.text-action:active {
-  transform: translateY(0.5px);
+@media (prefers-reduced-motion: no-preference) {
+  .text-action:active {
+    transform: translateY(0.5px);
+  }
 }
 
 .text-action:focus-visible {
@@ -351,7 +353,7 @@ body {
   width: min(21rem, calc(100vw - 2.5rem));
   background: var(--surface-elevated);
   color: var(--ink);
-  border: 1px solid var(--popover-border);
+  border: 1px solid var(--ink-subtle);
   border-radius: 8px;
   box-shadow: 0 12px 32px -12px var(--popover-shadow);
   opacity: 0;
@@ -583,16 +585,9 @@ html[data-custom-loading] .explainer {
 }
 
 .header-input:focus-visible {
-  outline: none;
-}
-
-.header-editor[data-focus-modality="keyboard"]:has(.header-input:focus-visible)::after {
-  content: "";
-  position: absolute;
-  inset: -4px -8px;
-  border-radius: 4px;
   outline: 2px solid var(--ink);
-  pointer-events: none;
+  outline-offset: 4px;
+  border-radius: 4px;
 }
 
 /* Semantic token colors */
@@ -690,9 +685,20 @@ html[data-custom-loading] .explainer {
   transition: opacity 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.diagram-shell[data-mode="brackets"] .annotation-dot,
-.diagram-shell[data-mode="brackets"] .annotation-token {
+.diagram-shell[data-mode="brackets"] .annotation-dot {
   display: none;
+}
+
+.diagram-shell[data-mode="brackets"] .annotation-token {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 
 .annotation-title {
@@ -830,7 +836,7 @@ html[data-custom-loading] .explainer {
 
 .synthesis-text {
   margin: 0;
-  font-size: clamp(1rem, 1.35vw, 1.125rem);
+  font-size: clamp(1rem, 0.875rem + 0.35vw, 1.125rem);
   font-weight: 400;
   line-height: 1.55;
   color: var(--ink);
@@ -910,6 +916,9 @@ html[data-custom-loading] .explainer {
 }
 
 .timeline-bar {
+  list-style: none;
+  margin: 0;
+  padding: 0;
   display: flex;
   align-items: stretch;
   width: 100%;
@@ -929,9 +938,7 @@ html[data-custom-loading] .explainer {
   font-weight: 500;
   line-height: 1.25;
   color: var(--ink-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: break-word;
   margin-bottom: 0.4rem;
   font-variant-numeric: tabular-nums;
 }
@@ -940,6 +947,7 @@ html[data-custom-loading] .explainer {
   height: 3px;
   border-radius: 2px;
   width: 100%;
+  margin-top: auto;
   position: relative;
 }
 
@@ -1143,12 +1151,12 @@ html[data-custom-loading] .explainer {
   color: var(--ink);
 }
 
-.preset-btn[aria-current="true"] {
+.preset-btn[aria-pressed="true"] {
   color: var(--ink);
   font-weight: 500;
 }
 
-.preset-btn[aria-current="true"]::after {
+.preset-btn[aria-pressed="true"]::after {
   content: "";
   position: absolute;
   left: 0;
@@ -1168,7 +1176,7 @@ html[data-custom-loading] .explainer {
 /* Mobile refinements */
 @media (max-width: 759px) {
   :root {
-    --header-size: clamp(1.2rem, 4.8vw, 1.65rem);
+    --header-size: clamp(1.2rem, 0.75rem + 2.2vw, 1.65rem);
   }
 
   .page {
@@ -1191,6 +1199,15 @@ html[data-custom-loading] .explainer {
 
 /* Forced Colors Mode (Windows High Contrast) */
 @media (forced-colors: active) {
+  .header-display {
+    visibility: hidden;
+  }
+  .diagram-svg path {
+    stroke: CanvasText;
+  }
+  .diagram-svg circle {
+    fill: CanvasText;
+  }
   .token {
     text-decoration: underline;
     text-underline-offset: 0.2em;
@@ -1199,7 +1216,7 @@ html[data-custom-loading] .explainer {
   .key-dot {
     border: 2px solid CanvasText;
   }
-  .preset-btn[aria-current="true"]::after {
+  .preset-btn[aria-pressed="true"]::after {
     background-color: Highlight;
   }
 }
