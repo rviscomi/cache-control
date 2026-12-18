@@ -168,7 +168,7 @@ body {
   padding-inline-end: max(clamp(1.25rem, 4vw, 3.25rem), env(safe-area-inset-right, 0px));
 }
 
-/* Top bar — whisper quiet */
+/* Top bar: whisper quiet */
 .topbar {
   display: flex;
   flex-wrap: wrap;
@@ -336,7 +336,7 @@ body {
   color: var(--ink);
 }
 
-/* Native HTML Popover — Color & Diagnostic Key */
+/* Native HTML Popover: Color & Diagnostic Key */
 /* TODO(baseline/popover): Remove @supports not selector(:popover-open) and .\:popover-open fallback selectors. */
 @supports not selector(:popover-open) {
   [popover]:not(.\:popover-open) {
@@ -492,7 +492,7 @@ body {
   flex-shrink: 0;
 }
 
-/* Center stage — top-anchored so the header never shifts vertically while typing */
+/* Center stage: top-anchored so the header never shifts vertically while typing */
 .stage {
   display: flex;
   flex-direction: column;
@@ -626,7 +626,7 @@ html[data-custom-loading] .explainer {
   opacity: 0.25;
 }
 
-/* Diagram shell — desktop Reed-Kellogg bracket mode */
+/* Diagram shell: desktop Reed-Kellogg bracket mode */
 .diagram-shell {
   position: relative;
   width: 100%;
@@ -1087,7 +1087,7 @@ html[data-custom-loading] .explainer {
 .inline-code[data-role="restrict"] { color: var(--role-restrict); }
 .inline-code[data-role="unknown"] { color: var(--role-unknown); }
 
-/* Bottom preset strip — understated text-only links with crisp active underline */
+/* Bottom preset strip: understated text-only links with crisp active underline */
 .footer {
   display: flex;
   flex-direction: column;
@@ -1372,7 +1372,7 @@ html[data-custom-loading] .explainer {
   }
 }
 
-/* Reduced motion — preserve calm 100ms opacity feedback while omitting spatial motion */
+/* Reduced motion: preserve calm 100ms opacity feedback while omitting spatial motion */
 @media (prefers-reduced-motion: reduce) {
   .color-key,
   .copy-tip,

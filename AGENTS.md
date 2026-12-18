@@ -8,7 +8,7 @@
   - Add an inline Baseline TODO comment using the format: `TODO(baseline/<feature-id>): <message>`, where `<feature-id>` is a canonical web-features ID (e.g., `popover`, `accent-color`) or BCD key (e.g., `api.Scheduler.yield`).
   - Feature ID lookup: If unsure of the canonical web-features ID, look it up using `npx web-features-cli <query>` (e.g., `npx web-features-cli "anchor positioning"`).
   - Placement: Insert the comment strategically in the exact location where the code will need to change (e.g., directly adjacent to fallback logic, polyfills, or legacy implementations across HTML, CSS, or JS).
-  - Message content: Frame the message as a concise, actionable instruction specifying what to remove, refactor, or modernize (e.g., `Remove positionFallback() and getBoundingClientRect() viewport math.`, `Use scheduler.yield directly without fallbacks.`). Avoid redundant phrasing like "once <feature> is Baseline Widely Available"—the feature ID and project Baseline target already define the trigger condition.
+  - Message content: Frame the message as a concise, actionable instruction specifying what to remove, refactor, or modernize (e.g., `Remove positionFallback() and getBoundingClientRect() viewport math.`, `Use scheduler.yield directly without fallbacks.`). Avoid redundant phrasing like "once <feature> is Baseline Widely Available", since the feature ID and project Baseline target already define the trigger condition.
   - No-fallback exclusion: Do not add a Baseline TODO for features that degrade gracefully without any fallback code, polyfills, or secondary legacy declarations (e.g., Speculation Rules, `text-wrap: pretty`), as no code changes or cleanups will be required when they reach Baseline.
 - Guidance integrity check: If empirical usage and testing of Modern Web Guidance best practices reveals that the guidance was actually wrong, buggy, or ineffective for the use case (e.g., broken code snippets, invalid polyfill recommendations, erroneous fallback logic, or runtime failures):
   - Call this out to the operator in the form of a note in the response. Never show this note if the guidance worked as intended.
@@ -23,5 +23,8 @@
 - Always perform edits, builds, tests, and branch work in a dedicated `git worktree` (e.g., `../cache-control-wt-<slug>-<id>`) rather than modifying the primary working tree directly, so multiple agents can work in parallel without colliding.
 - Use distinct dev server ports per worktree and clean up worktrees once merged or no longer needed.
 - Once a task is complete and all verification gates (tests, checks) pass, proactively rebase onto `main`, merge cleanly into `main` (provided the primary working tree is clean), run a smoke check on `main`, push `main` to `origin`, and remove the worktree and merged branch.
+
+## Writing Style
+- Avoid emdashes (U+2014) in UI copy, comments, documentation, and responses. Use commas, colons, semicolons, periods, or parentheses instead.
 
 

@@ -1,8 +1,8 @@
-# Design System — Cache-Control Explainer
+# Design System: Cache-Control Explainer
 
 ## Visual World
 
-**Typographic Syntax Plate** — inspired by Reed–Kellogg sentence diagrams and Massimo Vignelli editorial monographs. The HTTP `Cache-Control` header string itself is the entire diagram: monumental, centered, live-editable, color-coded by directive semantics, and annotated directly underneath on an archival paper sheet with zero cards, zero shadows, and whisper-quiet chrome.
+**Typographic Syntax Plate**, inspired by Reed–Kellogg sentence diagrams and Massimo Vignelli editorial monographs. The HTTP `Cache-Control` header string itself is the entire diagram: monumental, centered, live-editable, color-coded by directive semantics, and annotated directly underneath on an archival paper sheet with zero cards, zero shadows, and whisper-quiet chrome.
 
 - **Approved Comp:** `.impeccable/mocks/comp-2.png` (seed key `9b62b487`)
 - **Visitor Mode:** `read`

@@ -32,7 +32,7 @@ npm test
 
 ## Project files
 
-- `index.html` — Page shell and semantic markup
-- `styles.css` — Adaptive light/dark typography, semantic colors, and responsive layout
-- `app.js` — RFC 9111 parser, diagnostics, plain-English synthesizer, SVG bracket layout, and live editor
-- `app.test.js` — Parser, diagnostic, and synthesis unit tests
+- `index.html`: Page shell and semantic markup
+- `styles.css`: Adaptive light/dark typography, semantic colors, and responsive layout
+- `app.js`: RFC 9111 parser, diagnostics, plain-English synthesizer, SVG bracket layout, and live editor
+- `app.test.js`: Parser, diagnostic, and synthesis unit tests

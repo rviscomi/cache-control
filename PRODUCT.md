@@ -8,11 +8,11 @@ web
 
 ## Stack
 
-Plain static HTML, CSS, and vanilla JS — zero build step, instant local preview, and easy static deploy.
+Plain static HTML, CSS, and vanilla JS, with zero build step, instant local preview, and easy static deploy.
 
 ## Users
 
-Web developers, performance engineers, and SRE/DevOps practitioners inspecting or configuring HTTP `Cache-Control` response headers — whether debugging a header from DevTools/`curl` or sharing a clear explanation with a teammate.
+Web developers, performance engineers, and SRE/DevOps practitioners inspecting or configuring HTTP `Cache-Control` response headers, whether debugging a header from DevTools/`curl` or sharing a clear explanation with a teammate.
 
 ## Product Purpose
 
@@ -24,7 +24,7 @@ Instead of burying `Cache-Control` behind documentation tables or dense DevTools
 
 ## Operating Context
 
-Used as a fast standalone browser utility — often opened in a tab alongside Chrome DevTools, a terminal running `curl -I`, or linked directly in PR reviews, Slack threads, and web performance write-ups.
+Used as a fast standalone browser utility, often opened in a tab alongside Chrome DevTools, a terminal running `curl -I`, or linked directly in PR reviews, Slack threads, and web performance write-ups.
 
 ## Capabilities and Constraints
 

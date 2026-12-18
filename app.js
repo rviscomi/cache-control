@@ -705,7 +705,7 @@
     const isImmutable = hasValid('immutable');
 
     if (hasValid('no-store')) {
-      return 'Best for sensitive data (PII, auth, checkout). Avoid on regular HTML pages\u2014it can disable back/forward cache (bfcache).';
+      return 'Best for sensitive data (PII, auth, checkout). Avoid on regular HTML pages, as it can disable back/forward cache (bfcache).';
     }
 
     if (hasValid('no-cache')) {
@@ -1843,7 +1843,7 @@
     }
   });
 
-  // Copy shareable link — Invoker Commands with CommandEvent fallback (MWG copy-button)
+  // Copy shareable link: Invoker Commands with CommandEvent fallback (MWG copy-button)
   const copyTimers = new WeakMap();
   let lastCopyMessage = '';
 
