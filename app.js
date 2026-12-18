@@ -57,6 +57,10 @@
     unknown: '--role-unknown',
   };
 
+  const numberFmt = new Intl.NumberFormat('en');
+  const secondUnitFmt = new Intl.NumberFormat('en', { style: 'unit', unit: 'second', unitDisplay: 'long' });
+  const listFmt = new Intl.ListFormat('en', { style: 'long', type: 'conjunction' });
+
   // TODO(baseline/intl-duration-format): Use Intl.DurationFormat directly without feature check.
   const longDurationFmt = typeof Intl !== 'undefined' && typeof Intl.DurationFormat === 'function'
     ? new Intl.DurationFormat('en', { style: 'long' })
@@ -124,13 +128,13 @@
    * using Temporal.Duration + Intl.DurationFormat.
    */
   function formatDuration(seconds) {
-    if (seconds === 0) return '0 seconds';
+    if (seconds === 0) return secondUnitFmt.format(0);
     const balanced = balanceSeconds(seconds);
     if (longDurationFmt) {
       return longDurationFmt.format(balanced);
     }
     return Object.entries(balanced)
-      .map(([unit, val]) => `${val.toLocaleString()} ${val === 1 ? unit.slice(0, -1) : unit}`)
+      .map(([unit, val]) => `${numberFmt.format(val)} ${val === 1 ? unit.slice(0, -1) : unit}`)
       .join(', ');
   }
 
@@ -142,12 +146,12 @@
     }
     const shortMap = { years: 'y', months: 'mo', days: 'd', hours: 'h', minutes: 'm', seconds: 's' };
     return Object.entries(balanced)
-      .map(([unit, val]) => `${val.toLocaleString()}${shortMap[unit] || unit}`)
+      .map(([unit, val]) => `${numberFmt.format(val)}${shortMap[unit] || unit}`)
       .join(' ');
   }
 
   function formatSecondsNote(seconds) {
-    return `${seconds.toLocaleString()} second${seconds === 1 ? '' : 's'}`;
+    return secondUnitFmt.format(seconds);
   }
 
   function parseDeltaSeconds(rawValue) {
@@ -503,10 +507,6 @@
       return t && typeof t.secs === 'number' && !Number.isNaN(t.secs) ? t.secs : null;
     };
 
-    const formatList = (items) => items.length <= 2
-      ? items.join(' and ')
-      : `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]}`;
-
     const notes = [];
     if (hasValid('public') && hasValid('private')) {
       notes.push('Conflict: public and private contradict each other; private takes precedence.');
@@ -516,18 +516,18 @@
       const redundant = ['no-cache', 'must-revalidate', 'proxy-revalidate'].filter(hasValid);
 
       if (overridden.length > 0 && redundant.length > 0) {
-        notes.push(`Note: no-store prevents all storage, overriding ${formatList(overridden)} and making ${formatList(redundant)} redundant.`);
+        notes.push(`Note: no-store prevents all storage, overriding ${listFmt.format(overridden)} and making ${listFmt.format(redundant)} redundant.`);
       } else if (overridden.length > 0) {
-        notes.push(`Note: no-store prevents all storage, overriding ${formatList(overridden)}.`);
+        notes.push(`Note: no-store prevents all storage, overriding ${listFmt.format(overridden)}.`);
       } else if (redundant.length > 0) {
-        notes.push(`Note: no-store prevents all storage, making ${formatList(redundant)} redundant.`);
+        notes.push(`Note: no-store prevents all storage, making ${listFmt.format(redundant)} redundant.`);
       }
     }
     if (hasValid('private') && !hasValid('no-store')) {
       const sharedOnly = ['s-maxage', 'proxy-revalidate'].filter(hasValid);
       if (sharedOnly.length > 0) {
         const verb = sharedOnly.length === 1 ? 'has' : 'have';
-        notes.push(`Note: private forbids shared caches from storing, so ${formatList(sharedOnly)} ${verb} no effect.`);
+        notes.push(`Note: private forbids shared caches from storing, so ${listFmt.format(sharedOnly)} ${verb} no effect.`);
       }
     }
     if (hasValid('no-cache') && !hasValid('no-store')) {
@@ -536,7 +536,7 @@
       if (validSecs('s-maxage') > 0 && !hasValid('private')) overriddenTtl.push('s-maxage');
       if (overriddenTtl.length > 0) {
         const verb = overriddenTtl.length === 1 ? 'is' : 'are';
-        notes.push(`Note: no-cache forces revalidation on every request even while ${formatList(overriddenTtl)} ${verb} set.`);
+        notes.push(`Note: no-cache forces revalidation on every request even while ${listFmt.format(overriddenTtl)} ${verb} set.`);
       }
       const redundantWithNoCache = [];
       if (validSecs('max-age') === 0) redundantWithNoCache.push('max-age=0');
@@ -544,12 +544,12 @@
       if (hasValid('must-revalidate')) redundantWithNoCache.push('must-revalidate');
       if (hasValid('proxy-revalidate') && !hasValid('private')) redundantWithNoCache.push('proxy-revalidate');
       if (redundantWithNoCache.length > 0) {
-        notes.push(`Note: no-cache already forces revalidation on every request, making ${formatList(redundantWithNoCache)} redundant.`);
+        notes.push(`Note: no-cache already forces revalidation on every request, making ${listFmt.format(redundantWithNoCache)} redundant.`);
       }
     }
     if (duplicates.length > 0) {
       const verb = duplicates.length === 1 ? 'appears' : 'appear';
-      notes.push(`Note: ${formatList(duplicates)} ${verb} more than once; only the first occurrence takes effect.`);
+      notes.push(`Note: ${listFmt.format(duplicates)} ${verb} more than once; only the first occurrence takes effect.`);
     }
 
     if (has('no-store')) {

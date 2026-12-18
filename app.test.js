@@ -12,6 +12,8 @@ const {
   markDiagnostics,
   getInlineDirectiveRole,
   formatDuration,
+  formatShortDuration,
+  formatSecondsNote,
   findClosestDirective,
 } = require('./app.js');
 
@@ -183,10 +185,24 @@ describe('synthesize', () => {
 });
 
 describe('helpers', () => {
-  it('formats durations cleanly', () => {
+  it('formats durations and seconds notes cleanly', () => {
     assert.equal(formatDuration(0), '0 seconds');
     assert.equal(formatDuration(3600), '1 hour');
     assert.equal(formatDuration(14400), '4 hours');
+    assert.equal(formatShortDuration(0), '0s');
+    assert.equal(formatShortDuration(3600), '1h');
+    assert.equal(formatSecondsNote(0), '0 seconds');
+    assert.equal(formatSecondsNote(1), '1 second');
+    assert.equal(formatSecondsNote(3600), '3,600 seconds');
+    assert.equal(formatSecondsNote(31536000), '31,536,000 seconds');
+  });
+
+  it('formats 3+ item directive lists with Oxford comma via Intl.ListFormat', () => {
+    const res = synthesize(parseHeader('no-store, public, max-age=3600, immutable').tokens);
+    assert.equal(
+      res.note,
+      'Note: no-store prevents all storage, overriding public, max-age, and immutable.',
+    );
   });
 
   it('finds close directive typos', () => {
