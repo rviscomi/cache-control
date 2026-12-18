@@ -491,6 +491,10 @@
       return t && typeof t.secs === 'number' && !Number.isNaN(t.secs) ? t.secs : null;
     };
 
+    const formatList = (items) => items.length <= 2
+      ? items.join(' and ')
+      : `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]}`;
+
     const notes = [];
     if (has('public') && has('private')) {
       notes.push('Conflict: public and private contradict each other; private takes precedence.');
@@ -498,9 +502,6 @@
     if (has('no-store')) {
       const overridden = ['public', 'private', 'max-age', 's-maxage', 'immutable', 'stale-while-revalidate', 'stale-if-error'].filter(has);
       const redundant = ['no-cache', 'must-revalidate', 'proxy-revalidate'].filter(has);
-      const formatList = (items) => items.length <= 2
-        ? items.join(' and ')
-        : `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]}`;
 
       if (overridden.length > 0 && redundant.length > 0) {
         notes.push(`Note: no-store prevents all storage, overriding ${formatList(overridden)} and making ${formatList(redundant)} redundant.`);
@@ -513,11 +514,18 @@
     if (has('private') && has('s-maxage')) {
       notes.push('Note: private forbids shared caches from storing, so s-maxage has no effect.');
     }
-    if (has('no-cache') && validSecs('max-age') > 0 && !has('no-store')) {
-      notes.push('Note: no-cache forces revalidation on every request even while max-age is set.');
-    }
-    if (has('no-cache') && has('must-revalidate') && !has('no-store')) {
-      notes.push('Note: no-cache already forces revalidation on every request, making must-revalidate redundant.');
+    if (has('no-cache') && !has('no-store')) {
+      if (validSecs('max-age') > 0) {
+        notes.push('Note: no-cache forces revalidation on every request even while max-age is set.');
+      }
+      const redundantWithNoCache = [];
+      if (validSecs('max-age') === 0) redundantWithNoCache.push('max-age=0');
+      if (validSecs('s-maxage') === 0 && !has('private')) redundantWithNoCache.push('s-maxage=0');
+      if (has('must-revalidate')) redundantWithNoCache.push('must-revalidate');
+      if (has('proxy-revalidate') && !has('private')) redundantWithNoCache.push('proxy-revalidate');
+      if (redundantWithNoCache.length > 0) {
+        notes.push(`Note: no-cache already forces revalidation on every request, making ${formatList(redundantWithNoCache)} redundant.`);
+      }
     }
 
     if (has('no-store')) {

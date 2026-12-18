@@ -159,6 +159,24 @@ describe('synthesize', () => {
     assert.match(noStore.summary, /^Never stored by any browser, CDN, or proxy/);
     assert.match(noStore.note, /overriding max-age and making must-revalidate redundant/);
   });
+
+  it('flags max-age=0 and must-revalidate as redundant with no-cache', () => {
+    const privateZero = synthesize(parseHeader('private, max-age=0, no-cache').tokens);
+    assert.equal(
+      privateZero.summary,
+      'Stored only in the user\u2019s browser, but revalidated with the origin server on every request before reuse.',
+    );
+    assert.equal(
+      privateZero.note,
+      'Note: no-cache already forces revalidation on every request, making max-age=0 redundant.',
+    );
+
+    const combined = synthesize(parseHeader('no-cache, max-age=0, must-revalidate').tokens);
+    assert.equal(
+      combined.note,
+      'Note: no-cache already forces revalidation on every request, making max-age=0 and must-revalidate redundant.',
+    );
+  });
 });
 
 describe('helpers', () => {
