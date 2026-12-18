@@ -604,9 +604,77 @@
     return { summary, note: notes.join(' ') };
   }
 
+  const DIRECTIVE_ROLES = {
+    public: 'scope',
+    private: 'scope',
+    'max-age': 'freshness',
+    's-maxage': 'freshness',
+    immutable: 'freshness',
+    'stale-while-revalidate': 'stale',
+    'stale-if-error': 'stale',
+    'no-cache': 'revalidate',
+    'must-revalidate': 'revalidate',
+    'proxy-revalidate': 'revalidate',
+    'must-understand': 'revalidate',
+    'no-store': 'restrict',
+    'no-transform': 'restrict',
+  };
+
+  const DIRECTIVE_NAME_RE = /\b(stale-while-revalidate|stale-if-error|must-revalidate|proxy-revalidate|must-understand|no-transform|no-store|no-cache|s-maxage|immutable|max-age|private|public)(?:=(\d+))?\b/g;
+
+  function getInlineDirectiveRole(name, value, tokens) {
+    if ((name === 'max-age' || name === 's-maxage') && value === '0') {
+      return 'revalidate';
+    }
+    if (tokens) {
+      const match = tokens.find((t) => t.name === name);
+      if (match && match.role) return match.role;
+    }
+    return DIRECTIVE_ROLES[name] || 'unknown';
+  }
+
+  /**
+   * Mark valid directives that are superseded or made redundant by stronger directives.
+   */
+  function markDiagnostics(tokens) {
+    const names = new Set(tokens.map((t) => t.name));
+    const hasNoStore = names.has('no-store');
+    const hasPrivate = names.has('private');
+    const hasNoCache = names.has('no-cache');
+    const seen = new Set();
+
+    const overriddenByNoStore = new Set([
+      'public', 'private', 'max-age', 's-maxage', 'immutable',
+      'stale-while-revalidate', 'stale-if-error',
+      'no-cache', 'must-revalidate', 'proxy-revalidate',
+    ]);
+    const overriddenByPrivate = new Set(['public', 's-maxage', 'proxy-revalidate']);
+
+    for (const tok of tokens) {
+      if (tok.diagnostic === 'error') continue;
+      if (seen.has(tok.name)) {
+        tok.diagnostic = 'superseded';
+      } else if (hasNoStore && overriddenByNoStore.has(tok.name)) {
+        tok.diagnostic = 'superseded';
+      } else if (hasPrivate && overriddenByPrivate.has(tok.name)) {
+        tok.diagnostic = 'superseded';
+      } else if (
+        hasNoCache && (
+          tok.name === 'must-revalidate' ||
+          tok.name === 'proxy-revalidate' ||
+          ((tok.name === 'max-age' || tok.name === 's-maxage') && tok.secs === 0)
+        )
+      ) {
+        tok.diagnostic = 'superseded';
+      }
+      seen.add(tok.name);
+    }
+  }
+
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
       KNOWN_DIRECTIVES,
+      DIRECTIVE_NAME_RE,
       formatDuration,
       formatShortDuration,
       formatSecondsNote,
@@ -615,6 +683,8 @@
       explainDirective,
       parseHeader,
       synthesize,
+      markDiagnostics,
+      getInlineDirectiveRole,
     };
   }
 
@@ -737,25 +807,7 @@
     }
   }
 
-  const DIRECTIVE_ROLES = {
-    public: 'scope',
-    private: 'scope',
-    'max-age': 'freshness',
-    's-maxage': 'freshness',
-    immutable: 'freshness',
-    'stale-while-revalidate': 'stale',
-    'stale-if-error': 'stale',
-    'no-cache': 'revalidate',
-    'must-revalidate': 'revalidate',
-    'proxy-revalidate': 'revalidate',
-    'must-understand': 'revalidate',
-    'no-store': 'restrict',
-    'no-transform': 'restrict',
-  };
-
-  const DIRECTIVE_NAME_RE = /\b(stale-while-revalidate|stale-if-error|must-revalidate|proxy-revalidate|must-understand|no-transform|no-store|no-cache|s-maxage|immutable|max-age|private|public)\b/g;
-
-  function renderRichNote(el, text) {
+  function renderRichNote(el, text, tokens) {
     el.textContent = '';
     let lastIdx = 0;
     for (const match of text.matchAll(DIRECTIVE_NAME_RE)) {
@@ -765,45 +817,13 @@
       }
       const code = document.createElement('code');
       code.className = 'inline-code';
-      code.dataset.role = DIRECTIVE_ROLES[match[0]] || 'unknown';
+      code.dataset.role = getInlineDirectiveRole(match[1], match[2], tokens);
       code.textContent = match[0];
       el.appendChild(code);
       lastIdx = idx + match[0].length;
     }
     if (lastIdx < text.length) {
       el.appendChild(document.createTextNode(text.slice(lastIdx)));
-    }
-  }
-
-  /**
-   * Mark valid directives that are superseded or made redundant by stronger directives.
-   */
-  function markDiagnostics(tokens) {
-    const names = new Set(tokens.map((t) => t.name));
-    const hasNoStore = names.has('no-store');
-    const hasPrivate = names.has('private');
-    const hasNoCache = names.has('no-cache');
-    const seen = new Set();
-
-    const overriddenByNoStore = new Set([
-      'public', 'private', 'max-age', 's-maxage', 'immutable',
-      'stale-while-revalidate', 'stale-if-error',
-      'no-cache', 'must-revalidate', 'proxy-revalidate',
-    ]);
-    const overriddenByPrivate = new Set(['public', 's-maxage', 'proxy-revalidate']);
-
-    for (const tok of tokens) {
-      if (tok.diagnostic === 'error') continue;
-      if (seen.has(tok.name)) {
-        tok.diagnostic = 'superseded';
-      } else if (hasNoStore && overriddenByNoStore.has(tok.name)) {
-        tok.diagnostic = 'superseded';
-      } else if (hasPrivate && overriddenByPrivate.has(tok.name)) {
-        tok.diagnostic = 'superseded';
-      } else if (hasNoCache && tok.name === 'must-revalidate') {
-        tok.diagnostic = 'superseded';
-      }
-      seen.add(tok.name);
     }
   }
 
@@ -1118,7 +1138,7 @@
     const { summary, note } = synthesize(tokens);
     synthesisTextEl.textContent = summary;
     if (note) {
-      renderRichNote(synthesisNoteEl, note);
+      renderRichNote(synthesisNoteEl, note, tokens);
       synthesisNoteEl.hidden = false;
       synthesisFactEl.textContent = '';
       synthesisFactEl.hidden = true;
@@ -1127,7 +1147,7 @@
       synthesisNoteEl.hidden = true;
       const fact = getArchiveFact(tokens);
       if (fact) {
-        renderRichNote(synthesisFactEl, `Fact: ${fact}`);
+        renderRichNote(synthesisFactEl, `Fact: ${fact}`, tokens);
         const src = document.createElement('cite');
         src.className = 'synthesis-fact-source';
         src.append(' (');

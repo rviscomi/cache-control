@@ -4,10 +4,13 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
 const {
+  DIRECTIVE_NAME_RE,
   parseDeltaSeconds,
   explainDirective,
   parseHeader,
   synthesize,
+  markDiagnostics,
+  getInlineDirectiveRole,
   formatDuration,
   findClosestDirective,
 } = require('./app.js');
@@ -190,5 +193,43 @@ describe('helpers', () => {
     assert.equal(findClosestDirective('maxage'), 'max-age');
     assert.equal(findClosestDirective('nostore'), 'no-store');
     assert.equal(findClosestDirective('completely-unrelated'), null);
+  });
+});
+
+describe('markDiagnostics', () => {
+  it('marks max-age=0, s-maxage=0, must-revalidate, and proxy-revalidate as superseded when no-cache is present', () => {
+    const { tokens } = parseHeader('private, max-age=0, no-cache');
+    markDiagnostics(tokens);
+    assert.equal(tokens[0].diagnostic, undefined);
+    assert.equal(tokens[1].diagnostic, 'superseded');
+    assert.equal(tokens[2].diagnostic, undefined);
+
+    const shared = parseHeader('no-cache, max-age=0, s-maxage=0, must-revalidate, proxy-revalidate').tokens;
+    markDiagnostics(shared);
+    assert.equal(shared[0].diagnostic, undefined);
+    assert.deepEqual(
+      shared.slice(1).map((t) => t.diagnostic),
+      ['superseded', 'superseded', 'superseded', 'superseded'],
+    );
+  });
+});
+
+describe('inline directive note coloring', () => {
+  it('matches max-age=0 as one token and assigns revalidate role matching the header', () => {
+    const text = 'Note: no-cache already forces revalidation on every request, making max-age=0 redundant.';
+    const matches = Array.from(text.matchAll(DIRECTIVE_NAME_RE)).map((m) => ({
+      full: m[0],
+      role: getInlineDirectiveRole(m[1], m[2]),
+    }));
+    assert.deepEqual(matches, [
+      { full: 'no-cache', role: 'revalidate' },
+      { full: 'max-age=0', role: 'revalidate' },
+    ]);
+  });
+
+  it('uses the current header token role when a bare directive name is referenced', () => {
+    const { tokens } = parseHeader('no-store, max-age=0');
+    assert.equal(getInlineDirectiveRole('max-age', undefined, tokens), 'revalidate');
+    assert.equal(getInlineDirectiveRole('max-age', '3600'), 'freshness');
   });
 });
