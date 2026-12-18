@@ -1117,7 +1117,9 @@ html[data-custom-loading] .explainer {
 
 .presets-row {
   display: flex;
+  /* TODO(baseline/flexbox-flex-wrap-balance): Remove flex-wrap: wrap fallback declaration. */
   flex-wrap: wrap;
+  flex-wrap: balance;
   justify-content: center;
   align-items: center;
   min-height: 44px;
@@ -1125,11 +1127,7 @@ html[data-custom-loading] .explainer {
 }
 
 .presets {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: center;
-  gap: 0.25rem clamp(1.1rem, 2.5vw, 2rem);
+  display: contents;
 }
 
 .presets-divider {
@@ -1208,7 +1206,7 @@ html[data-custom-loading] .explainer {
     margin-top: 2rem;
   }
 
-  .presets {
+  .presets-row {
     gap: 0.15rem 1.25rem;
   }
 }
