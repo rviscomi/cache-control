@@ -720,7 +720,6 @@
   // DOM references
   const explainerEl = document.querySelector('.explainer');
   const headerEditorEl = document.getElementById('header-editor');
-  const headerDisplayEl = document.getElementById('header-display');
   const headerInputEl = document.getElementById('header-input');
   const diagramShellEl = document.getElementById('diagram-shell');
   const diagramSvgEl = document.getElementById('diagram-svg');
@@ -732,9 +731,97 @@
   const presetsEl = document.getElementById('presets');
   const liveAnnouncerEl = document.getElementById('live-announcer');
 
+  // TODO(baseline/contenteditable-plaintextonly): Remove isContentEditable fallback and formatting keydown guard.
+  if (!headerInputEl.isContentEditable) {
+    headerInputEl.contentEditable = 'true';
+  }
+
   let currentTokens = [];
+  let currentValue = '';
   let urlSyncTimer = null;
   let layoutRafId = null;
+  let isComposing = false;
+
+  // Lightweight undo/redo history (rebuilding token spans clears native contenteditable undo)
+  const MAX_HISTORY = 100;
+  const undoStack = [];
+  const redoStack = [];
+
+  function getHeaderValue() {
+    return (headerInputEl.textContent || '')
+      .replace(/\u00a0/g, ' ')
+      .replace(/[\r\n]+/g, ' ');
+  }
+
+  function getSelectionOffsets(root) {
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return null;
+    if (!root.contains(sel.anchorNode) || !root.contains(sel.focusNode)) return null;
+    const measure = (node, offset) => {
+      const r = document.createRange();
+      r.selectNodeContents(root);
+      r.setEnd(node, offset);
+      return r.toString().length;
+    };
+    return {
+      anchor: measure(sel.anchorNode, sel.anchorOffset),
+      focus: measure(sel.focusNode, sel.focusOffset),
+    };
+  }
+
+  function resolveTextOffset(root, targetOffset) {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let remaining = Math.max(0, targetOffset);
+    let lastTextNode = null;
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      lastTextNode = node;
+      if (remaining <= node.length) {
+        return { node, offset: remaining };
+      }
+      remaining -= node.length;
+    }
+    if (lastTextNode) {
+      return { node: lastTextNode, offset: lastTextNode.length };
+    }
+    return { node: root, offset: 0 };
+  }
+
+  function setSelectionOffsets(root, anchor, focus = anchor) {
+    const sel = window.getSelection();
+    if (!sel) return;
+    const startPos = resolveTextOffset(root, anchor);
+    const endPos = resolveTextOffset(root, focus);
+    sel.setBaseAndExtent(startPos.node, startPos.offset, endPos.node, endPos.offset);
+  }
+
+  function selectAllHeader() {
+    const sel = window.getSelection();
+    if (!sel) return;
+    const range = document.createRange();
+    range.selectNodeContents(headerInputEl);
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+
+  function recordHistory(value, selection) {
+    const top = undoStack[undoStack.length - 1];
+    if (top && top.value === value) {
+      if (selection) top.selection = selection;
+      return;
+    }
+    undoStack.push({ value, selection });
+    if (undoStack.length > MAX_HISTORY) undoStack.shift();
+    redoStack.length = 0;
+  }
+
+  function applyHistoryEntry(entry) {
+    render(entry.value, { syncUrl: true, preserveSelection: false });
+    if (document.activeElement === headerInputEl) {
+      const pos = entry.selection || { anchor: entry.value.length, focus: entry.value.length };
+      setSelectionOffsets(headerInputEl, pos.anchor, pos.focus);
+    }
+  }
 
   function scheduleLayout() {
     if (layoutRafId !== null) cancelAnimationFrame(layoutRafId);
@@ -758,7 +845,7 @@
       explainerEl.dataset.activeIndex = String(index);
     }
 
-    headerDisplayEl.querySelectorAll('.token').forEach((el) => {
+    headerInputEl.querySelectorAll('.token').forEach((el) => {
       el.dataset.active = String(el.dataset.index === String(index));
     });
     annotationsEl.querySelectorAll('.annotation').forEach((el) => {
@@ -796,7 +883,7 @@
     }
     headerEditorEl.style.removeProperty('--text-fit-scale');
     const available = explainerEl.clientWidth;
-    const natural = headerDisplayEl.scrollWidth;
+    const natural = headerInputEl.scrollWidth;
     if (available > 0 && natural > available) {
       const scale = Math.max(0.4, available / natural);
       headerEditorEl.style.setProperty('--text-fit-scale', scale.toFixed(4));
@@ -814,7 +901,7 @@
       btn.textContent = preset.label;
       btn.dataset.value = preset.value.toLowerCase();
       btn.addEventListener('click', () => {
-        headerInputEl.value = preset.value;
+        recordHistory(preset.value, { anchor: preset.value.length, focus: preset.value.length });
         render(preset.value, { syncUrl: true });
         announce(`Loaded ${preset.label} preset.`);
       });
@@ -1095,18 +1182,21 @@
     timelineEl.hidden = false;
   }
 
-  function render(raw, { syncUrl = true } = {}) {
+  function render(raw, { syncUrl = true, preserveSelection = false } = {}) {
+    currentValue = raw;
     updateFontScale();
+
+    const savedSelection = (preserveSelection && document.activeElement === headerInputEl)
+      ? getSelectionOffsets(headerInputEl)
+      : null;
 
     const { segments, tokens } = parseHeader(raw);
     markDiagnostics(tokens);
     currentTokens = tokens;
 
-    // 1. Render color-coded display layer
-    headerDisplayEl.innerHTML = '';
-    if (raw.length === 0) {
-      headerDisplayEl.textContent = '\u00a0';
-    } else {
+    // 1. Render color-coded editable header tokens
+    headerInputEl.innerHTML = '';
+    if (raw.length > 0) {
       for (const seg of segments) {
         const span = document.createElement('span');
         if (seg.type === 'token') {
@@ -1124,8 +1214,12 @@
           span.className = 'token-sep';
           span.textContent = seg.text;
         }
-        headerDisplayEl.appendChild(span);
+        headerInputEl.appendChild(span);
       }
+    }
+
+    if (savedSelection) {
+      setSelectionOffsets(headerInputEl, savedSelection.anchor, savedSelection.focus);
     }
 
     // 2. Render annotation list items
@@ -1243,8 +1337,12 @@
    * or seamlessly fall back to the dot-anchored vertical ledger on mobile / wrapped headers.
    */
   function layoutDiagram() {
-    const tokenEls = Array.from(headerDisplayEl.querySelectorAll('.token'));
+    const tokenEls = Array.from(headerInputEl.querySelectorAll('.token'));
     const annotationEls = Array.from(annotationsEl.querySelectorAll('.annotation'));
+
+    tokenEls.forEach((el) => {
+      delete el.dataset.allowWrap;
+    });
 
     if (tokenEls.length === 0) {
       const desktopMode = window.innerWidth >= 760 ? 'brackets' : 'ledger';
@@ -1292,6 +1390,15 @@
         el.style.top = '';
         el.style.width = '';
       });
+      // Allow wrapping only for individual tokens wider than the editor container
+      const maxTokenWidth = headerInputEl.clientWidth - 4;
+      if (maxTokenWidth > 0) {
+        tokenEls.forEach((el) => {
+          if (el.getBoundingClientRect().width > maxTokenWidth) {
+            el.dataset.allowWrap = 'true';
+          }
+        });
+      }
       return;
     }
 
@@ -1450,8 +1557,8 @@
   }
 
   document.getElementById('random-btn').addEventListener('click', () => {
-    const picked = nextRandomHeader(headerInputEl.value);
-    headerInputEl.value = picked;
+    const picked = nextRandomHeader(currentValue);
+    recordHistory(picked, { anchor: picked.length, focus: picked.length });
     render(picked, { syncUrl: true });
     announce(`Loaded real-world example: ${picked}`);
   });
@@ -1460,32 +1567,85 @@
   document.getElementById('brand-link').addEventListener('click', (e) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
     e.preventDefault();
-    headerInputEl.value = DEFAULT_HEADER;
+    recordHistory(DEFAULT_HEADER, { anchor: DEFAULT_HEADER.length, focus: DEFAULT_HEADER.length });
     render(DEFAULT_HEADER, { syncUrl: true });
     announce('Reset to default Cache-Control header.');
   });
 
   // Event wiring
+  headerInputEl.addEventListener('compositionstart', () => {
+    isComposing = true;
+  });
+
+  headerInputEl.addEventListener('compositionend', () => {
+    isComposing = false;
+    const clean = getHeaderValue();
+    recordHistory(clean, getSelectionOffsets(headerInputEl));
+    render(clean, { syncUrl: true, preserveSelection: true });
+  });
+
   headerInputEl.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
+      // IME-safe Enter handling: let IME confirm composition, block newlines otherwise
+      if (e.isComposing || e.keyCode === 229) return;
       e.preventDefault();
+      return;
+    }
+
+    const mod = e.metaKey || e.ctrlKey;
+    if (mod && !e.altKey) {
+      const key = e.key.toLowerCase();
+      if (key === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        if (undoStack.length > 1) {
+          redoStack.push(undoStack.pop());
+          applyHistoryEntry(undoStack[undoStack.length - 1]);
+        }
+        return;
+      }
+      if ((key === 'z' && e.shiftKey) || (key === 'y' && !e.shiftKey)) {
+        e.preventDefault();
+        if (redoStack.length > 0) {
+          const next = redoStack.pop();
+          undoStack.push(next);
+          applyHistoryEntry(next);
+        }
+        return;
+      }
+      // Block rich-text formatting shortcuts when contenteditable="plaintext-only" falls back to "true"
+      if (key === 'b' || key === 'i' || key === 'u') {
+        e.preventDefault();
+      }
     }
   });
 
-  headerInputEl.addEventListener('input', () => {
-    const clean = headerInputEl.value.replace(/[\r\n]+/g, ' ');
-    if (clean !== headerInputEl.value) {
-      const pos = headerInputEl.selectionStart;
-      headerInputEl.value = clean;
-      headerInputEl.setSelectionRange(pos, pos);
-    }
-    render(headerInputEl.value, { syncUrl: true });
+  headerInputEl.addEventListener('paste', (e) => {
+    e.preventDefault();
+    const pasted = (e.clipboardData?.getData('text/plain') || '').replace(/[\r\n]+/g, ' ');
+    const cur = getHeaderValue();
+    const sel = getSelectionOffsets(headerInputEl);
+    const start = sel ? Math.min(sel.anchor, sel.focus) : cur.length;
+    const end = sel ? Math.max(sel.anchor, sel.focus) : cur.length;
+    const next = cur.slice(0, start) + pasted + cur.slice(end);
+    const caret = start + pasted.length;
+    recordHistory(next, { anchor: caret, focus: caret });
+    render(next, { syncUrl: true, preserveSelection: false });
+    setSelectionOffsets(headerInputEl, caret, caret);
   });
 
-  // Allow clicking anywhere on the header editor to focus input
+  headerInputEl.addEventListener('input', (e) => {
+    if (e.isComposing || isComposing) return;
+    const clean = getHeaderValue();
+    recordHistory(clean, getSelectionOffsets(headerInputEl));
+    render(clean, { syncUrl: true, preserveSelection: true });
+  });
 
-  headerEditorEl.addEventListener('click', () => {
-    headerInputEl.focus();
+  // Allow clicking anywhere on the header editor padding to focus input
+
+  headerEditorEl.addEventListener('click', (e) => {
+    if (e.target !== headerInputEl && !headerInputEl.contains(e.target)) {
+      headerInputEl.focus();
+    }
   });
 
   // Press Cmd/Ctrl+K anywhere to jump straight to editing (avoids single-character shortcuts per WCAG 2.1.4)
@@ -1493,7 +1653,7 @@
     if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       headerInputEl.focus();
-      headerInputEl.select();
+      selectAllHeader();
     }
   });
 
@@ -1530,7 +1690,9 @@
   }
 
   async function copyShareLink(button, target) {
-    const raw = target.matches('input, textarea') ? target.value : target.innerText;
+    const raw = target === headerInputEl
+      ? getHeaderValue()
+      : (target.matches('input, textarea') ? target.value : target.textContent);
     const url = new URL(window.location.href);
     const trimmed = raw.trim();
     if (!trimmed || trimmed === DEFAULT_HEADER) {
@@ -1585,6 +1747,7 @@
     document.fonts.ready.then(scheduleLayout);
   }
 
+
   // TODO(baseline/popover): Remove conditional @oddbird/popover-polyfill loader.
   if (!Object.hasOwn(HTMLElement.prototype, 'popover')) {
     const s = document.createElement('script');
@@ -1597,7 +1760,7 @@
   initPresets();
   const params = new URLSearchParams(window.location.search);
   const initialValue = params.get('cache-control') || DEFAULT_HEADER;
-  headerInputEl.value = initialValue;
+  recordHistory(initialValue, { anchor: initialValue.length, focus: initialValue.length });
   render(initialValue, { syncUrl: false });
   delete document.documentElement.dataset.customLoading;
 })();

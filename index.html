@@ -95,20 +95,22 @@
     <main id="main" class="stage">
       <section class="explainer">
         <div class="header-editor" id="header-editor">
-          <label for="header-input" class="visually-hidden">Cache-Control header value</label>
-          <div class="header-display" id="header-display" aria-hidden="true"><span class="token" data-role="scope" data-index="0">public</span><span class="token-sep">, </span><span class="token" data-role="freshness" data-index="1">max-age=3600</span><span class="token-sep">, </span><span class="token" data-role="stale" data-index="2">stale-while-revalidate=86400</span></div>
-          <textarea
+          <span id="header-input-label" class="visually-hidden">Cache-Control header value</span>
+          <div
             id="header-input"
             class="header-input"
-            rows="1"
-            spellcheck="false"
-            autocomplete="off"
-            autocorrect="off"
-            autocapitalize="off"
+            contenteditable="plaintext-only"
+            role="textbox"
+            aria-labelledby="header-input-label"
+            aria-multiline="false"
             aria-invalid="false"
             aria-describedby="synthesis-text synthesis-note"
-            placeholder="public, max-age=3600"
-          >public, max-age=3600, stale-while-revalidate=86400</textarea>
+            tabindex="0"
+            spellcheck="false"
+            autocorrect="off"
+            autocapitalize="off"
+            data-placeholder="public, max-age=3600"
+          ><span class="token" data-role="scope" data-index="0">public</span><span class="token-sep">, </span><span class="token" data-role="freshness" data-index="1">max-age=3600</span><span class="token-sep">, </span><span class="token" data-role="stale" data-index="2">stale-while-revalidate=86400</span></div>
         </div>
 
         <div class="diagram-shell" id="diagram-shell" data-mode="brackets">
