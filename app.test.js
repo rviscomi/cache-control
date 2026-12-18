@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 
 const {
   DIRECTIVE_NAME_RE,
+  MAX_DELTA_SECONDS,
   parseDeltaSeconds,
   explainDirective,
   parseHeader,
@@ -12,6 +13,7 @@ const {
   getUseCase,
   markDiagnostics,
   getInlineDirectiveRole,
+  getArchiveFact,
   formatDuration,
   formatShortDuration,
   formatSecondsNote,
@@ -37,6 +39,12 @@ describe('parseDeltaSeconds (RFC 9111 §1.2.2 delta-seconds = 1*DIGIT)', () => {
     for (const bad of ['14_400', '14,400', '-1', '+60', '3.14', '60s', 'abc', '1e3', ' 60']) {
       assert.ok(Number.isNaN(parseDeltaSeconds(bad)), `Expected "${bad}" to be invalid (NaN)`);
     }
+  });
+
+  it('clamps extreme delta-seconds values to MAX_DELTA_SECONDS instead of overflowing', () => {
+    assert.equal(parseDeltaSeconds('9'.repeat(350)), MAX_DELTA_SECONDS);
+    assert.equal(parseDeltaSeconds('99999999999999'), MAX_DELTA_SECONDS);
+    assert.equal(formatDuration(parseDeltaSeconds('9'.repeat(350))), '10,000 years');
   });
 });
 
@@ -80,6 +88,24 @@ describe('explainDirective', () => {
     assert.equal(custom.diagnostic, 'error');
     assert.equal(custom.title, 'Custom or unknown directive');
   });
+
+  it('explains field-qualified private/no-cache and flags unexpected values on valueless directives', () => {
+    const privField = explainDirective('private', 'Set-Cookie');
+    assert.equal(privField.diagnostic, undefined);
+    assert.equal(privField.title, 'Field private to browser');
+    assert.match(privField.body, /Set-Cookie/);
+
+    const ncField = explainDirective('no-cache', 'Authorization');
+    assert.equal(ncField.diagnostic, undefined);
+    assert.equal(ncField.title, 'Revalidate named field');
+    assert.match(ncField.body, /Authorization/);
+
+    for (const directive of ['public', 'immutable', 'must-revalidate', 'proxy-revalidate', 'must-understand', 'no-store', 'no-transform']) {
+      const info = explainDirective(directive, '1');
+      assert.equal(info.diagnostic, 'error', `Expected ${directive}=1 to be flagged as error`);
+      assert.equal(info.title, `Invalid ${directive}`);
+    }
+  });
 });
 
 describe('parseHeader', () => {
@@ -106,6 +132,14 @@ describe('parseHeader', () => {
     assert.equal(tokens[0].name, 'max-age');
     assert.equal(tokens[0].diagnostic, 'error');
     assert.ok(Number.isNaN(tokens[0].secs));
+  });
+
+  it('handles escaped quotes inside quoted-string directive values', () => {
+    const { tokens } = parseHeader('private="Set-Cookie, \\"X-Test\\"", max-age=60');
+    assert.equal(tokens.length, 2);
+    assert.equal(tokens[0].name, 'private');
+    assert.equal(tokens[1].name, 'max-age');
+    assert.equal(tokens[1].secs, 60);
   });
 });
 
@@ -182,6 +216,33 @@ describe('synthesize', () => {
     assert.equal(
       combined.note,
       'Note: no-cache already forces revalidation on every request, making max-age=0 and must-revalidate redundant.',
+    );
+  });
+
+  it('uses valid duplicate directives even when preceded by an invalid occurrence', () => {
+    const { tokens } = parseHeader('max-age=abc, max-age=3600');
+    markDiagnostics(tokens);
+    const res = synthesize(tokens);
+    assert.equal(res.summary, 'Cached by browsers and CDNs for 1 hour, then revalidated with the origin on the next request.');
+    assert.equal(res.note, '');
+  });
+
+  it('handles s-maxage=0, mixed zero/positive TTLs, and no-transform consistently', () => {
+    assert.equal(
+      synthesize(parseHeader('s-maxage=0').tokens).summary,
+      'Stored by shared CDNs, but immediately stale and revalidated before reuse.',
+    );
+    assert.equal(
+      synthesize(parseHeader('max-age=0, s-maxage=3600').tokens).summary,
+      'Revalidated by browsers on every request and cached by CDNs for 1 hour, then revalidated with the origin on the next request.',
+    );
+    assert.equal(
+      synthesize(parseHeader('no-cache, no-transform').tokens).summary,
+      'Stored by browsers and CDNs, but revalidated with the origin server on every request before reuse. Intermediaries cannot modify the payload.',
+    );
+    assert.equal(
+      synthesize(parseHeader('public, max-age=3600, no-transform').tokens).summary,
+      'Cached by browsers and CDNs for 1 hour, then revalidated with the origin on the next request. Intermediaries cannot modify the payload.',
     );
   });
 });
@@ -286,6 +347,9 @@ describe('markDiagnostics', () => {
       'max-age=60, max-age=3600',
       'public, public, max-age=60, max-age=3600',
       'max-age=60, max-age=14_400',
+      'max-age=abc, max-age=3600',
+      'no-cache, max-age=abc, max-age=3600',
+      'no-store=1, max-age=3600',
     ];
 
     for (const header of cases) {
@@ -320,6 +384,18 @@ describe('inline directive note coloring', () => {
     const { tokens } = parseHeader('no-store, max-age=0');
     assert.equal(getInlineDirectiveRole('max-age', undefined, tokens), 'revalidate');
     assert.equal(getInlineDirectiveRole('max-age', '3600'), 'freshness');
+
+    const mixed = parseHeader('no-cache, max-age=abc, max-age=3600').tokens;
+    assert.equal(getInlineDirectiveRole('max-age', undefined, mixed), 'freshness');
+  });
+});
+
+describe('getArchiveFact', () => {
+  it('suppresses facts for malformed directives while keeping legacy IE and valid directive facts', () => {
+    assert.equal(getArchiveFact(parseHeader('stale-while-revalidate=abc').tokens), null);
+    assert.equal(getArchiveFact(parseHeader('s-maxage=abc').tokens), null);
+    assert.match(getArchiveFact(parseHeader('post-check=0').tokens), /IE5/);
+    assert.match(getArchiveFact(parseHeader('stale-while-revalidate=60').tokens), /3\.0%/);
   });
 });
 

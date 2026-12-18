@@ -69,37 +69,44 @@
     ? new Intl.DurationFormat('en', { style: 'narrow' })
     : null;
 
+  const MAX_DELTA_SECONDS = 315360000000; // 10,000 years; safe for Temporal.PlainDate & Number.MAX_SAFE_INTEGER
+
   /**
    * Balance seconds into human-scale duration fields using Temporal.Duration
    * (with a lightweight local fallback when Temporal is unavailable).
    */
   function balanceSeconds(seconds) {
     if (seconds === 0) return { seconds: 0 };
+    const safeSeconds = Math.min(seconds, MAX_DELTA_SECONDS);
 
     if (typeof Temporal !== 'undefined') {
-      // Use a non-leap reference date so 31,536,000s balances cleanly to 1 year
-      const relativeTo = Temporal.PlainDate.from('2025-01-01');
-      if (seconds >= 31536000) {
-        const d = Temporal.Duration.from({ seconds }).round({ largestUnit: 'year', relativeTo });
-        // Keep at most 2 significant non-zero units for crisp UI copy
+      try {
+        // Use a non-leap reference date so 31,536,000s balances cleanly to 1 year
+        const relativeTo = Temporal.PlainDate.from('2025-01-01');
+        if (safeSeconds >= 31536000) {
+          const d = Temporal.Duration.from({ seconds: safeSeconds }).round({ largestUnit: 'year', relativeTo });
+          // Keep at most 2 significant non-zero units for crisp UI copy
+          const entries = [
+            ['years', d.years],
+            ['months', d.months],
+            ['days', d.days],
+            ['hours', d.hours],
+            ['minutes', d.minutes],
+            ['seconds', d.seconds],
+          ].filter(([, v]) => v > 0).slice(0, 2);
+          return Object.fromEntries(entries);
+        }
+        const d = Temporal.Duration.from({ seconds: safeSeconds }).round({ largestUnit: 'day' });
         const entries = [
-          ['years', d.years],
-          ['months', d.months],
           ['days', d.days],
           ['hours', d.hours],
           ['minutes', d.minutes],
           ['seconds', d.seconds],
         ].filter(([, v]) => v > 0).slice(0, 2);
         return Object.fromEntries(entries);
+      } catch {
+        // Fall through to manual unit balancing if Temporal rejects an extreme value
       }
-      const d = Temporal.Duration.from({ seconds }).round({ largestUnit: 'day' });
-      const entries = [
-        ['days', d.days],
-        ['hours', d.hours],
-        ['minutes', d.minutes],
-        ['seconds', d.seconds],
-      ].filter(([, v]) => v > 0).slice(0, 2);
-      return Object.fromEntries(entries);
     }
 
     // TODO(baseline/temporal): Remove manual unit-balancing fallback.
@@ -110,7 +117,7 @@
       ['minutes', 60],
       ['seconds', 1],
     ];
-    let rem = seconds;
+    let rem = safeSeconds;
     const out = {};
     let count = 0;
     for (const [key, secs] of units) {
@@ -157,7 +164,11 @@
   function parseDeltaSeconds(rawValue) {
     if (rawValue === null || rawValue === undefined || rawValue === '') return null;
     if (!/^\d+$/.test(rawValue)) return NaN;
-    return Number.parseInt(rawValue, 10);
+    const parsed = Number.parseInt(rawValue, 10);
+    if (!Number.isSafeInteger(parsed) || parsed > MAX_DELTA_SECONDS) {
+      return MAX_DELTA_SECONDS;
+    }
+    return parsed;
   }
 
   const KNOWN_DIRECTIVES = [
@@ -211,8 +222,17 @@
     const secs = parseDeltaSeconds(rawValue);
     const hasValidSecs = typeof secs === 'number' && !Number.isNaN(secs);
 
+    const hasValueArg = rawValue !== null && rawValue !== undefined;
+    const unexpectedValue = (directive) => ({
+      role: 'unknown',
+      diagnostic: 'error',
+      title: `Invalid ${directive}`,
+      body: `${directive} does not take a value.`,
+    });
+
     switch (key) {
       case 'public':
+        if (hasValueArg) return unexpectedValue(key);
         return {
           role: 'scope',
           title: 'Any cache may store',
@@ -220,6 +240,13 @@
         };
 
       case 'private':
+        if (rawValue) {
+          return {
+            role: 'scope',
+            title: 'Field private to browser',
+            body: `Response may be cached by CDNs, but the ${rawValue} header field is private to the browser.`,
+          };
+        }
         return {
           role: 'scope',
           title: 'Browser cache only',
@@ -271,6 +298,7 @@
         };
 
       case 'immutable':
+        if (hasValueArg) return unexpectedValue(key);
         return {
           role: 'freshness',
           title: 'Never changes while fresh',
@@ -308,6 +336,13 @@
         };
 
       case 'no-cache':
+        if (rawValue) {
+          return {
+            role: 'revalidate',
+            title: 'Revalidate named field',
+            body: `May be cached, but the ${rawValue} header field must be revalidated or omitted before reuse.`,
+          };
+        }
         return {
           role: 'revalidate',
           title: 'Revalidate every time',
@@ -315,6 +350,7 @@
         };
 
       case 'must-revalidate':
+        if (hasValueArg) return unexpectedValue(key);
         return {
           role: 'revalidate',
           title: 'Never serve stale',
@@ -322,6 +358,7 @@
         };
 
       case 'proxy-revalidate':
+        if (hasValueArg) return unexpectedValue(key);
         return {
           role: 'revalidate',
           title: 'CDNs never serve stale',
@@ -329,6 +366,7 @@
         };
 
       case 'must-understand':
+        if (hasValueArg) return unexpectedValue(key);
         return {
           role: 'revalidate',
           title: 'Store only if understood',
@@ -336,6 +374,7 @@
         };
 
       case 'no-store':
+        if (hasValueArg) return unexpectedValue(key);
         return {
           role: 'restrict',
           title: 'Do not store anywhere',
@@ -343,6 +382,7 @@
         };
 
       case 'no-transform':
+        if (hasValueArg) return unexpectedValue(key);
         return {
           role: 'restrict',
           title: 'Do not modify payload',
@@ -383,7 +423,7 @@
   }
 
   /**
-   * Parse raw input into exact character slices so the visual overlay matches the <input> 1:1.
+   * Parse raw input into exact character slices so token spans preserve the original text 1:1.
    */
   function parseHeader(raw) {
     const tokens = [];
@@ -412,12 +452,14 @@
       }
       if (i >= rest.length) break;
 
-      // Capture directive (respecting quoted values)
+      // Capture directive (respecting quoted values and escaped quotes)
       const tokStart = i;
       let inQuotes = false;
       while (i < rest.length) {
         const ch = rest[i];
-        if (ch === '"') {
+        if (inQuotes && ch === '\\' && i + 1 < rest.length) {
+          i += 2;
+        } else if (ch === '"') {
           inQuotes = !inQuotes;
           i++;
         } else if (!inQuotes && ch === ',') {
@@ -488,20 +530,16 @@
     const duplicates = [];
     const seenValid = new Set();
     for (const t of tokens) {
+      if (t.diagnostic === 'error') continue;
       if (!map.has(t.name)) map.set(t.name, t);
-      if (t.diagnostic !== 'error') {
-        if (seenValid.has(t.name) && !duplicates.includes(t.name)) {
-          duplicates.push(t.name);
-        }
-        seenValid.add(t.name);
+      if (seenValid.has(t.name) && !duplicates.includes(t.name)) {
+        duplicates.push(t.name);
       }
+      seenValid.add(t.name);
     }
 
     const has = (k) => map.has(k);
-    const hasValid = (k) => {
-      const t = map.get(k);
-      return Boolean(t && t.diagnostic !== 'error');
-    };
+    const hasValid = has;
     const validSecs = (k) => {
       const t = map.get(k);
       return t && typeof t.secs === 'number' && !Number.isNaN(t.secs) ? t.secs : null;
@@ -571,13 +609,15 @@
 
     if (isNoCache) {
       const where = isPrivate ? 'only in the user\u2019s browser' : 'by browsers and CDNs';
+      const extra = has('no-transform') ? ' Intermediaries cannot modify the payload.' : '';
       return {
-        summary: `Stored ${where}, but revalidated with the origin server on every request before reuse.`,
+        summary: `Stored ${where}, but revalidated with the origin server on every request before reuse.${extra}`,
         note: notes.join(' '),
       };
     }
 
     let summary = '';
+    let isAuxiliaryFallback = false;
 
     if (isPrivate) {
       if (maxAge !== null && maxAge > 0) {
@@ -588,9 +628,19 @@
         summary = 'Restricted to the user\u2019s browser cache; shared CDNs and proxies must not store it';
       }
     } else if (sMaxAge !== null && maxAge !== null && sMaxAge !== maxAge) {
-      summary = `Cached by browsers for ${formatDuration(maxAge)} and by CDNs for ${formatDuration(sMaxAge)}`;
+      if (maxAge === 0) {
+        summary = `Revalidated by browsers on every request and cached by CDNs for ${formatDuration(sMaxAge)}`;
+      } else if (sMaxAge === 0) {
+        summary = `Cached by browsers for ${formatDuration(maxAge)}, while CDNs revalidate on every request`;
+      } else {
+        summary = `Cached by browsers for ${formatDuration(maxAge)} and by CDNs for ${formatDuration(sMaxAge)}`;
+      }
     } else if (sMaxAge !== null) {
-      summary = `Cached by shared CDNs for ${formatDuration(sMaxAge)}`;
+      if (sMaxAge === 0) {
+        summary = 'Stored by shared CDNs, but immediately stale and revalidated before reuse';
+      } else {
+        summary = `Cached by shared CDNs for ${formatDuration(sMaxAge)}`;
+      }
     } else if (maxAge !== null && maxAge > 0) {
       summary = `Cached by browsers and CDNs for ${formatDuration(maxAge)}`;
     } else if (maxAge === 0) {
@@ -599,6 +649,7 @@
       summary = 'Allowed in both browser and shared CDN caches using heuristic freshness';
     } else {
       summary = 'Applies auxiliary caching rules without an explicit freshness lifetime';
+      isAuxiliaryFallback = true;
     }
 
     const hasPositiveTtl = (maxAge !== null && maxAge > 0) || (sMaxAge !== null && sMaxAge > 0);
@@ -623,6 +674,10 @@
       summary += `, ${clauses.join(', ')}.`;
     } else {
       summary += '.';
+    }
+
+    if (has('no-transform') && !isAuxiliaryFallback) {
+      summary += ' Intermediaries cannot modify the payload.';
     }
 
     return { summary, note: notes.join(' ') };
@@ -738,7 +793,8 @@
       return 'revalidate';
     }
     if (tokens) {
-      const match = tokens.find((t) => t.name === name);
+      const match = tokens.find((t) => t.name === name && t.diagnostic !== 'error')
+        || tokens.find((t) => t.name === name);
       if (match && match.role) return match.role;
     }
     return DIRECTIVE_ROLES[name] || 'unknown';
@@ -748,7 +804,7 @@
    * Mark valid directives that are superseded or made redundant by stronger directives.
    */
   function markDiagnostics(tokens) {
-    const names = new Set(tokens.map((t) => t.name));
+    const names = new Set(tokens.filter((t) => t.diagnostic !== 'error').map((t) => t.name));
     const hasNoStore = names.has('no-store');
     const hasPrivate = names.has('private');
     const hasNoCache = names.has('no-cache');
@@ -790,7 +846,7 @@
   function buildTimelineTracks(tokens) {
     const map = new Map();
     for (const t of tokens) {
-      if (!map.has(t.name)) map.set(t.name, t);
+      if (t.diagnostic !== 'error' && !map.has(t.name)) map.set(t.name, t);
     }
 
     const has = (k) => map.has(k);
@@ -818,20 +874,19 @@
     // Build either 1 unified track or 2 parallel tracks (Browser vs CDN)
     const rawTracks = [];
     if (isPrivate) {
-      rawTracks.push({ scope: 'Browser', fresh: maxAge ?? 0, freshTok: map.get('max-age'), swr, sie });
-      rawTracks.push({ scope: 'CDN / shared cache', bypass: true, bypassTok: map.get('private') });
+      rawTracks.push({ scope: 'Browser', isShared: false, fresh: maxAge ?? 0, freshTok: map.get('max-age'), swr, sie });
+      rawTracks.push({ scope: 'CDN / shared cache', isShared: true, bypass: true, bypassTok: map.get('private') });
     } else if (sMaxAge !== null && maxAge !== null && sMaxAge !== maxAge) {
-      rawTracks.push({ scope: 'Browser', fresh: maxAge, freshTok: map.get('max-age'), swr, sie });
-      rawTracks.push({ scope: 'CDN / shared cache', fresh: sMaxAge, freshTok: map.get('s-maxage'), swr, sie });
+      rawTracks.push({ scope: 'Browser', isShared: false, fresh: maxAge, freshTok: map.get('max-age'), swr, sie });
+      rawTracks.push({ scope: 'CDN / shared cache', isShared: true, fresh: sMaxAge, freshTok: map.get('s-maxage'), swr, sie });
     } else if (sMaxAge !== null) {
-      rawTracks.push({ scope: 'CDN / shared cache', fresh: sMaxAge, freshTok: map.get('s-maxage'), swr, sie });
+      rawTracks.push({ scope: 'CDN / shared cache', isShared: true, fresh: sMaxAge, freshTok: map.get('s-maxage'), swr, sie });
     } else {
-      rawTracks.push({ scope: 'Browser & CDN', fresh: maxAge ?? 0, freshTok: map.get('max-age'), swr, sie });
+      rawTracks.push({ scope: 'Browser & CDN', isShared: true, fresh: maxAge ?? 0, freshTok: map.get('max-age'), swr, sie });
     }
 
     const swrTok = map.get('stale-while-revalidate');
     const sieTok = map.get('stale-if-error');
-    const revalTok = map.get('must-revalidate') || map.get('proxy-revalidate');
     const logWeight = (secs) => Math.max(1.2, Math.log10(secs + 10));
 
     return rawTracks.map((track) => {
@@ -859,9 +914,12 @@
         }
 
         if (track.swr > 0) {
+          const overlapsSie = track.sie > 0 && track.sie <= track.swr;
           segs.push({
             kind: 'stale',
-            label: `Stale grace · +${formatShortDuration(track.swr)}`,
+            label: overlapsSie
+              ? `Stale / error · +${formatShortDuration(track.swr)}`
+              : `Stale grace · +${formatShortDuration(track.swr)}`,
             tick: cursor === 0 ? '0' : `+${formatShortDuration(cursor)}`,
             weight: logWeight(track.swr),
             index: swrTok ? swrTok.index : null,
@@ -881,9 +939,11 @@
           cursor += extraSie;
         }
 
+        const mustReval = has('must-revalidate') || (track.isShared && has('proxy-revalidate'));
+        const revalTok = map.get('must-revalidate') || (track.isShared ? map.get('proxy-revalidate') : null);
         segs.push({
           kind: 'revalidate',
-          label: has('must-revalidate') ? 'Must revalidate' : 'Revalidate',
+          label: mustReval ? 'Must revalidate' : 'Revalidate',
           tick: cursor === 0 ? '0' : `+${formatShortDuration(cursor)}`,
           weight: 1.35,
           index: revalTok ? revalTok.index : null,
@@ -905,10 +965,93 @@
     });
   }
 
+  /**
+   * Real-world HTTP Archive fun facts (Dec 2026 mobile crawl sample, % of Cache-Control responses).
+   */
+  function getArchiveFact(tokens) {
+    if (tokens.length === 0) return null;
+
+    const map = new Map();
+    const allNames = new Set();
+    for (const t of tokens) {
+      allNames.add(t.name);
+      if (t.diagnostic !== 'error' && !map.has(t.name)) map.set(t.name, t);
+    }
+    const has = (k) => map.has(k);
+    const secs = (k) => {
+      const t = map.get(k);
+      return t && typeof t.secs === 'number' && !Number.isNaN(t.secs) ? t.secs : null;
+    };
+
+    // Normalized sorted key for exact header-combination matches
+    const normalizedSet = [...new Set(tokens.map((t) => (t.value !== null ? `${t.name}=${t.value}` : t.name)))].sort().join(',');
+
+    if (normalizedSet === 'immutable,max-age=31536000,public') {
+      return 'The #1 most common Cache-Control header on the web, seen on 5.3% of responses.';
+    }
+    if (normalizedSet === 'must-revalidate,no-cache,no-store') {
+      return 'Seen on 7.8% of responses (counting spacing variants), mostly from legacy server defaults.';
+    }
+    if (normalizedSet === 'must-revalidate,no-cache') {
+      return 'Seen on 4.7% of responses across the web.';
+    }
+    if (normalizedSet === 'no-cache') {
+      return '30.4% of responses include no-cache, and 3.0% send it on its own.';
+    }
+    if (normalizedSet === 'no-store') {
+      return '21.3% of responses include no-store, though only 0.9% send it cleanly by itself.';
+    }
+
+    // Notable legacy / TTL / directive easter eggs
+    if (allNames.has('post-check') || allNames.has('pre-check')) {
+      return 'Still sent on 1.2% of web responses 25+ years after IE5, mostly from PHP\u2019s default session limiter.';
+    }
+    const maxAge = secs('max-age');
+    if (maxAge === 31557600) {
+      return '31,557,600 seconds is 1 Julian year (365.25 days), used on 0.8% of responses.';
+    }
+    if (maxAge === 315360000) {
+      return '10 years: a classic \u201ccache forever\u201d TTL sent on 1.7% of responses.';
+    }
+    if (has('stale-while-revalidate')) {
+      return 'stale-while-revalidate appears on 3.0% of responses across the web.';
+    }
+    if (has('stale-if-error')) {
+      return 'stale-if-error appears on 1.3% of responses across the web.';
+    }
+    if (maxAge === 31536000) {
+      return 'A 1-year max-age is the web\u2019s favorite long-term TTL, used on 18.5% of responses.';
+    }
+    if (has('immutable')) {
+      return 'immutable appears on 11.1% of responses across the web.';
+    }
+    if (has('s-maxage')) {
+      return 's-maxage appears on 4.4% of responses across the web.';
+    }
+    if (maxAge === 2592000) {
+      return 'A 30-day max-age appears on 5.9% of responses.';
+    }
+    if (maxAge === 86400) {
+      return 'A 1-day max-age appears on 5.3% of responses.';
+    }
+    if (maxAge === 604800) {
+      return 'A 7-day max-age appears on 3.6% of responses.';
+    }
+    if (maxAge === 3600) {
+      return 'A 1-hour max-age appears on 2.9% of responses.';
+    }
+    if (maxAge === 0) {
+      return 'max-age=0 appears on 10.7% of responses.';
+    }
+
+    return null;
+  }
+
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
       KNOWN_DIRECTIVES,
       DIRECTIVE_NAME_RE,
+      MAX_DELTA_SECONDS,
       formatDuration,
       formatShortDuration,
       formatSecondsNote,
@@ -921,6 +1064,7 @@
       markDiagnostics,
       getInlineDirectiveRole,
       buildTimelineTracks,
+      getArchiveFact,
     };
   }
 
@@ -956,8 +1100,10 @@
 
   // Lightweight undo/redo history (rebuilding token spans clears native contenteditable undo)
   const MAX_HISTORY = 100;
+  const HISTORY_COALESCE_MS = 400;
   const undoStack = [];
   const redoStack = [];
+  let lastCoalescedAt = 0;
 
   function getHeaderValue() {
     return (headerInputEl.textContent || '')
@@ -1016,14 +1162,22 @@
     sel.addRange(range);
   }
 
-  function recordHistory(value, selection) {
+  function recordHistory(value, selection, { coalesce = false } = {}) {
+    const now = Date.now();
     const top = undoStack[undoStack.length - 1];
     if (top && top.value === value) {
       if (selection) top.selection = selection;
       return;
     }
+    if (coalesce && undoStack.length > 1 && (now - lastCoalescedAt) < HISTORY_COALESCE_MS) {
+      undoStack[undoStack.length - 1] = { value, selection };
+      lastCoalescedAt = now;
+      redoStack.length = 0;
+      return;
+    }
     undoStack.push({ value, selection });
     if (undoStack.length > MAX_HISTORY) undoStack.shift();
+    lastCoalescedAt = coalesce ? now : 0;
     redoStack.length = 0;
   }
 
@@ -1076,12 +1230,6 @@
     typeof CSS !== 'undefined' &&
     typeof CSS.supports === 'function' &&
     CSS.supports('text-fit', 'shrink per-line-all 40%');
-
-  function updateFontScale() {
-    if (window.innerWidth < 760) {
-      headerEditorEl.style.removeProperty('--text-fit-scale');
-    }
-  }
 
   /**
    * Fallback for browsers without CSS `text-fit: shrink per-line-all 40%`
@@ -1147,86 +1295,6 @@
     if (lastIdx < text.length) {
       el.appendChild(document.createTextNode(text.slice(lastIdx)));
     }
-  }
-
-  /**
-   * Real-world HTTP Archive fun facts (Dec 2026 mobile crawl sample, % of Cache-Control responses).
-   */
-  function getArchiveFact(tokens) {
-    if (tokens.length === 0) return null;
-
-    const map = new Map();
-    for (const t of tokens) {
-      if (!map.has(t.name)) map.set(t.name, t);
-    }
-    const has = (k) => map.has(k);
-    const secs = (k) => {
-      const t = map.get(k);
-      return t && typeof t.secs === 'number' && !Number.isNaN(t.secs) ? t.secs : null;
-    };
-
-    // Normalized sorted key for exact header-combination matches
-    const normalizedSet = [...new Set(tokens.map((t) => (t.value !== null ? `${t.name}=${t.value}` : t.name)))].sort().join(',');
-
-    if (normalizedSet === 'immutable,max-age=31536000,public') {
-      return 'The #1 most common Cache-Control header on the web, seen on 5.3% of responses.';
-    }
-    if (normalizedSet === 'must-revalidate,no-cache,no-store') {
-      return 'Seen on 7.8% of responses (counting spacing variants), mostly from legacy server defaults.';
-    }
-    if (normalizedSet === 'must-revalidate,no-cache') {
-      return 'Seen on 4.7% of responses across the web.';
-    }
-    if (normalizedSet === 'no-cache') {
-      return '30.4% of responses include no-cache, and 3.0% send it on its own.';
-    }
-    if (normalizedSet === 'no-store') {
-      return '21.3% of responses include no-store, though only 0.9% send it cleanly by itself.';
-    }
-
-    // Notable legacy / TTL / directive easter eggs
-    if (has('post-check') || has('pre-check')) {
-      return 'Still sent on 1.2% of web responses 25+ years after IE5, mostly from PHP\u2019s default session limiter.';
-    }
-    const maxAge = secs('max-age');
-    if (maxAge === 31557600) {
-      return '31,557,600 seconds is 1 Julian year (365.25 days), used on 0.8% of responses.';
-    }
-    if (maxAge === 315360000) {
-      return '10 years: a classic \u201ccache forever\u201d TTL sent on 1.7% of responses.';
-    }
-    if (has('stale-while-revalidate')) {
-      return 'stale-while-revalidate appears on 3.0% of responses across the web.';
-    }
-    if (has('stale-if-error')) {
-      return 'stale-if-error appears on 1.3% of responses across the web.';
-    }
-    if (maxAge === 31536000) {
-      return 'A 1-year max-age is the web\u2019s favorite long-term TTL, used on 18.5% of responses.';
-    }
-    if (has('immutable')) {
-      return 'immutable appears on 11.1% of responses across the web.';
-    }
-    if (has('s-maxage')) {
-      return 's-maxage appears on 4.4% of responses across the web.';
-    }
-    if (maxAge === 2592000) {
-      return 'A 30-day max-age appears on 5.9% of responses.';
-    }
-    if (maxAge === 86400) {
-      return 'A 1-day max-age appears on 5.3% of responses.';
-    }
-    if (maxAge === 604800) {
-      return 'A 7-day max-age appears on 3.6% of responses.';
-    }
-    if (maxAge === 3600) {
-      return 'A 1-hour max-age appears on 2.9% of responses.';
-    }
-    if (maxAge === 0) {
-      return 'max-age=0 appears on 10.7% of responses.';
-    }
-
-    return null;
   }
 
   /**
@@ -1308,7 +1376,7 @@
 
   function render(raw, { syncUrl = true, preserveSelection = false } = {}) {
     currentValue = raw;
-    updateFontScale();
+    delete explainerEl.dataset.activeIndex;
 
     const savedSelection = (preserveSelection && document.activeElement === headerInputEl)
       ? getSelectionOffsets(headerInputEl)
@@ -1455,7 +1523,7 @@
     // 6. Measure & draw SVG brackets (coalesced to a single rAF)
     scheduleLayout();
 
-    // 6. Debounced URL sync
+    // 7. Debounced URL sync
     if (syncUrl) {
       clearTimeout(urlSyncTimer);
       urlSyncTimer = setTimeout(() => {
@@ -1529,11 +1597,14 @@
         el.style.top = '';
         el.style.width = '';
       });
-      // Allow wrapping only for individual tokens wider than the editor container
-      const maxTokenWidth = headerInputEl.clientWidth - 4;
+      // Allow wrapping only for individual tokens wider than the editor content box
+      const inputStyle = getComputedStyle(headerInputEl);
+      const padX = (parseFloat(inputStyle.paddingLeft) || 0) + (parseFloat(inputStyle.paddingRight) || 0);
+      const maxTokenWidth = headerInputEl.clientWidth - padX - 4;
       if (maxTokenWidth > 0) {
-        tokenEls.forEach((el) => {
-          if (el.getBoundingClientRect().width > maxTokenWidth) {
+        const tokenWidths = tokenEls.map((el) => el.getBoundingClientRect().width);
+        tokenEls.forEach((el, i) => {
+          if (tokenWidths[i] > maxTokenWidth) {
             el.dataset.allowWrap = 'true';
           }
         });
@@ -1688,9 +1759,9 @@
         const j = Math.floor(Math.random() * (i + 1));
         [randomBag[i], randomBag[j]] = [randomBag[j], randomBag[i]];
       }
-      if (randomBag[randomBag.length - 1].toLowerCase() === normalized) {
-        [randomBag[0], randomBag[randomBag.length - 1]] = [randomBag[randomBag.length - 1], randomBag[0]];
-      }
+    }
+    if (randomBag.length > 1 && randomBag[randomBag.length - 1].toLowerCase() === normalized) {
+      [randomBag[0], randomBag[randomBag.length - 1]] = [randomBag[randomBag.length - 1], randomBag[0]];
     }
     return randomBag.pop();
   }
@@ -1775,7 +1846,7 @@
   headerInputEl.addEventListener('input', (e) => {
     if (e.isComposing || isComposing) return;
     const clean = getHeaderValue();
-    recordHistory(clean, getSelectionOffsets(headerInputEl));
+    recordHistory(clean, getSelectionOffsets(headerInputEl), { coalesce: true });
     render(clean, { syncUrl: true, preserveSelection: true });
   });
 
@@ -1867,7 +1938,6 @@
 
   // Relayout on width resize and after web fonts load
   const handleResize = () => {
-    updateFontScale();
     scheduleLayout();
   };
 
@@ -1892,6 +1962,8 @@
     const s = document.createElement('script');
     s.type = 'module';
     s.src = 'https://unpkg.com/@oddbird/popover-polyfill@0.7.0/dist/popover.min.js';
+    s.integrity = 'sha384-4ajxWN/BMk6RM21IEglrf+K1CO1ORCeIiqR2Bdjk47bpiDRKCzilaXG8ldul3GzL';
+    s.crossOrigin = 'anonymous';
     document.head.appendChild(s);
   }
 
@@ -1900,6 +1972,9 @@
   const params = new URLSearchParams(window.location.search);
   const initialValue = params.get('cache-control') || DEFAULT_HEADER;
   recordHistory(initialValue, { anchor: initialValue.length, focus: initialValue.length });
-  render(initialValue, { syncUrl: false });
-  delete document.documentElement.dataset.customLoading;
+  try {
+    render(initialValue, { syncUrl: false });
+  } finally {
+    delete document.documentElement.dataset.customLoading;
+  }
 })();

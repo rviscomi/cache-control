@@ -64,9 +64,6 @@
   --surface-elevated-light: #fafaf4;
   --surface-elevated-dark: #1d1d1a;
 
-  --popover-border-light: #d8d7cf;
-  --popover-border-dark: #3f3e38;
-
   --popover-shadow-light: rgb(20 20 18 / 0.14);
   --popover-shadow-dark: rgb(0 0 0 / 0.55);
 
@@ -84,7 +81,6 @@
   --role-unknown: light-dark(var(--role-unknown-light), var(--role-unknown-dark));
   --selection-bg: light-dark(var(--selection-bg-light), var(--selection-bg-dark));
   --surface-elevated: light-dark(var(--surface-elevated-light), var(--surface-elevated-dark));
-  --popover-border: light-dark(var(--popover-border-light), var(--popover-border-dark));
   --popover-shadow: light-dark(var(--popover-shadow-light), var(--popover-shadow-dark));
 
   /* Typography */
@@ -107,16 +103,11 @@
     --ink-subtle-dark: #9c9b93;
     --rule-light: #9a9990;
     --rule-dark: #5c5b54;
-    --popover-border-light: #76756e;
-    --popover-border-dark: #74736c;
   }
 }
 
 /* TODO(baseline/scrollbar-color): Remove ::-webkit-scrollbar fallback block. */
 @supports not (scrollbar-color: auto) {
-  :root {
-    scrollbar-width: auto;
-  }
   ::-webkit-scrollbar {
     width: 10px;
     height: 10px;
@@ -1072,14 +1063,6 @@ html[data-custom-loading] .explainer {
 .inline-code[data-role="revalidate"] { color: var(--role-revalidate); }
 .inline-code[data-role="restrict"] { color: var(--role-restrict); }
 .inline-code[data-role="unknown"] { color: var(--role-unknown); }
-
-/* Empty state */
-.empty-hint {
-  margin-top: 1.5rem;
-  font-size: 0.9375rem;
-  color: var(--ink-muted);
-  text-align: center;
-}
 
 /* Bottom preset strip — understated text-only links with crisp active underline */
 .footer {
