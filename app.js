@@ -1552,4 +1552,5 @@
   const initialValue = params.get('cache-control') || DEFAULT_HEADER;
   headerInputEl.value = initialValue;
   render(initialValue, { syncUrl: false });
+  delete document.documentElement.dataset.customLoading;
 })();

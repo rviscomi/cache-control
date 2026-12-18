@@ -519,6 +519,11 @@ body {
   align-items: center;
 }
 
+/* Prevent flashing the pre-rendered default header before JS loads a ?cache-control= URL */
+html[data-custom-loading] .explainer {
+  visibility: hidden;
+}
+
 /* Monumental centered live-editable header */
 .header-editor {
   position: relative;
