@@ -225,7 +225,7 @@
       case 'max-age':
         if (!hasValidSecs) {
           return {
-            role: 'restrict',
+            role: 'unknown',
             diagnostic: 'error',
             title: 'Invalid max-age',
             body: 'Requires a non-negative number of seconds (for example, max-age=3600).',
@@ -247,7 +247,7 @@
       case 's-maxage':
         if (!hasValidSecs) {
           return {
-            role: 'restrict',
+            role: 'unknown',
             diagnostic: 'error',
             title: 'Invalid s-maxage',
             body: 'Requires a non-negative number of seconds for shared caches.',
@@ -276,7 +276,7 @@
       case 'stale-while-revalidate':
         if (!hasValidSecs) {
           return {
-            role: 'restrict',
+            role: 'unknown',
             diagnostic: 'error',
             title: 'Invalid SWR window',
             body: 'Requires a non-negative number of seconds.',
@@ -291,7 +291,7 @@
       case 'stale-if-error':
         if (!hasValidSecs) {
           return {
-            role: 'restrict',
+            role: 'unknown',
             diagnostic: 'error',
             title: 'Invalid error window',
             body: 'Requires a non-negative number of seconds.',

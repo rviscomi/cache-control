@@ -9,21 +9,22 @@
 
 ## Palette
 
-Supports both light and dark color schemes via `color-scheme: light dark` and CSS `light-dark()` (with `@media (prefers-color-scheme: dark)` fallback). All readable text tokens meet WCAG AA (`≥4.5:1`, light and dark); `--ink-subtle` and `--rule` are reserved strictly for decorative punctuation, borders, and dividers.
+Supports both light and dark color schemes via `color-scheme: light dark` and CSS `light-dark()`, plus `@media (prefers-contrast: more)` reinforcement. All readable text tokens meet WCAG AA (`≥4.5:1`, light and dark); `--ink-subtle` and `--rule` are reserved strictly for decorative punctuation, borders, and dividers.
 
 | Token | Role | Light | Dark |
 | --- | --- | --- | --- |
 | `--bg` | Archival ground | `#fafaf4` | `#141412` |
+| `--surface-elevated` | Floating popover surface (`#color-key`) | `#fafaf4` | `#1d1d1a` |
 | `--ink` | Primary ink, titles, synthesis | `#141412` | `#f2f1eb` |
 | `--ink-muted` | Secondary prose, notes, facts, ticks, chrome | `#656560` | `#a1a098` |
 | `--ink-subtle` | Commas, colon, scrollbar thumb (decorative only) | `#8d8c85` | `#74736c` |
 | `--rule` | 1px hairlines, button borders, synthesis divider | `#d8d7cf` | `#2f2f2b` |
-| `--role-scope` | Visibility (`public`, `private`) | `#2c4488` | `#8da8f0` |
-| `--role-freshness` | Freshness (`max-age`, `s-maxage`, `immutable`) | `#245c4e` | `#6ec4a8` |
-| `--role-stale` | Stale grace & warning underlines (`stale-while-revalidate`, `stale-if-error`) | `#8f5328` | `#e2a46c` |
-| `--role-revalidate` | Revalidation (`no-cache`, `must-revalidate`, `proxy-revalidate`) | `#6d3f7a` | `#c59ee0` |
-| `--role-restrict` | Prohibition & error underlines (`no-store`, `no-transform`, syntax errors) | `#9e302c` | `#eb8782` |
-| `--role-unknown` | Request-only, legacy IE, or unknown directives | `#656560` | `#a1a098` |
+| `--role-scope` | Visibility (`public`, `private`) | `#2c4488` | `#82a8f2` |
+| `--role-freshness` | Freshness (`max-age`, `s-maxage`, `immutable`) | `#16654e` | `#6ec4a8` |
+| `--role-stale` | Stale grace & warning underlines (`stale-while-revalidate`, `stale-if-error`) | `#8c5b14` | `#e4aa62` |
+| `--role-revalidate` | Revalidation (`no-cache`, `must-revalidate`, `proxy-revalidate`) | `#6d3f7a` | `#d29ce0` |
+| `--role-restrict` | Prohibition & error underlines (`no-store`, `no-transform`, error squiggles) | `#a32934` | `#ee8288` |
+| `--role-unknown` | Request-only, legacy IE, invalid-value, or unknown directives | `#656560` | `#a1a098` |
 
 ## Typography
 
