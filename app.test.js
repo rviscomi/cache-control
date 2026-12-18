@@ -2,8 +2,11 @@
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const {
+  DEFAULT_HEADER,
   DIRECTIVE_NAME_RE,
   MAX_DELTA_SECONDS,
   parseDeltaSeconds,
@@ -490,6 +493,68 @@ describe('getUseCase', () => {
     for (const header of ['', 'max-age=14_400', 'foo=bar', 'public', 'no-transform']) {
       assert.equal(getUseCase(parseHeader(header).tokens), '');
     }
+  });
+});
+
+describe('static index.html pre-rendered default state', () => {
+  const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+  const { tokens } = parseHeader(DEFAULT_HEADER);
+  markDiagnostics(tokens);
+
+  it('pre-renders all default directive annotations in sync with app.js', () => {
+    for (const tok of tokens) {
+      assert.ok(
+        html.includes(`data-role="${tok.role}" data-index="${tok.index}"`),
+        `Expected static annotation for ${tok.raw}`,
+      );
+      assert.ok(
+        html.includes(`<span class="annotation-token">${tok.raw}</span>`),
+        `Expected static annotation token ${tok.raw}`,
+      );
+      assert.ok(
+        html.includes(`<h3 class="annotation-title">${tok.title}</h3>`),
+        `Expected static annotation title "${tok.title}"`,
+      );
+      assert.ok(
+        html.includes(`<p class="annotation-body">${tok.body}</p>`),
+        `Expected static annotation body "${tok.body}"`,
+      );
+    }
+  });
+
+  it('pre-renders synthesis text, use-case, and HTTP Archive fact in sync with app.js', () => {
+    const { summary } = synthesize(tokens);
+    const useCase = getUseCase(tokens);
+    const fact = getArchiveFact(tokens);
+
+    assert.ok(html.includes(`<p class="synthesis-text" id="synthesis-text">${summary}</p>`));
+    assert.ok(html.includes(`<p class="synthesis-use" id="synthesis-use">${useCase}</p>`));
+    assert.ok(html.includes('id="synthesis-fact">Fact:'));
+    assert.ok(!html.includes('id="synthesis-fact" hidden'));
+    assert.ok(html.includes(fact.replace('stale-while-revalidate', '<code class="inline-code" data-role="stale">stale-while-revalidate</code>')));
+    assert.ok(html.includes('aria-describedby="synthesis-text synthesis-use"'));
+  });
+
+  it('pre-renders the relative lifecycle timeline in sync with buildTimelineTracks', () => {
+    const tracks = buildTimelineTracks(tokens);
+    assert.ok(tracks.length > 0);
+    assert.ok(html.includes('<figure class="timeline" id="timeline">'));
+    assert.ok(!html.includes('<figure class="timeline" id="timeline" hidden>'));
+    for (const track of tracks) {
+      for (const seg of track.segments) {
+        assert.ok(html.includes(`<span class="timeline-seg-label">${seg.label}</span>`));
+        assert.ok(html.includes(`<span class="visually-hidden">at </span>${seg.tick}</span>`));
+        assert.ok(html.includes(`flex: ${seg.weight.toFixed(2)} 1 0%`));
+        assert.ok(html.includes(`--seg-start: ${seg.startPct.toFixed(2)}%`));
+        assert.ok(html.includes(`--seg-width: ${seg.widthPct.toFixed(2)}%`));
+      }
+    }
+  });
+
+  it('pre-renders static preset buttons with the default preset pressed', () => {
+    assert.ok(html.includes(`data-value="${DEFAULT_HEADER}" aria-pressed="true">CDN + SWR</button>`));
+    const buttons = html.match(/class="preset-btn" data-value="/g) || [];
+    assert.equal(buttons.length, 5);
   });
 });
 

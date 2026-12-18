@@ -550,14 +550,16 @@ html[data-custom-loading] .explainer {
   outline: none;
 }
 
-.explainer:not([data-layout="ledger"]) .header-input {
-  text-fit: shrink per-line-all 40%;
-}
-
-/* TODO(baseline/text-fit): Remove @supports not (text-fit) font-size override and --text-fit-scale fallback. */
-@supports not (text-fit: shrink per-line-all 40%) {
+@media (min-width: 760px) {
   .explainer:not([data-layout="ledger"]) .header-input {
-    font-size: calc(var(--header-size) * var(--text-fit-scale, 1));
+    text-fit: shrink per-line-all 40%;
+  }
+
+  /* TODO(baseline/text-fit): Remove @supports not (text-fit) font-size override and --text-fit-scale fallback. */
+  @supports not (text-fit: shrink per-line-all 40%) {
+    .explainer:not([data-layout="ledger"]) .header-input {
+      font-size: calc(var(--header-size) * var(--text-fit-scale, 1));
+    }
   }
 }
 
@@ -653,14 +655,35 @@ html[data-custom-loading] .explainer {
   padding: 0;
 }
 
+/* Static / pre-JS desktop flow before SVG bracket coordinates are measured */
+.diagram-shell[data-mode="brackets"]:not([data-positioned="true"]) .diagram-svg {
+  display: none;
+}
+
+.diagram-shell[data-mode="brackets"]:not([data-positioned="true"]) .annotations {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(185px, 250px));
+  justify-content: center;
+  gap: 1.5rem;
+  padding-top: 2.5rem;
+}
+
+.diagram-shell[data-mode="brackets"]:not([data-positioned="true"]) .annotation {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 0.65rem;
+  align-items: baseline;
+  text-align: left;
+}
+
 /* Desktop positioned annotations aligned to SVG bracket dots */
-.diagram-shell[data-mode="brackets"] .annotations {
+.diagram-shell[data-mode="brackets"][data-positioned="true"] .annotations {
   position: absolute;
   inset: 0;
   pointer-events: none;
 }
 
-.diagram-shell[data-mode="brackets"] .annotation {
+.diagram-shell[data-mode="brackets"][data-positioned="true"] .annotation {
   position: absolute;
   pointer-events: auto;
   text-align: left;
@@ -668,11 +691,11 @@ html[data-custom-loading] .explainer {
   transition: opacity 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.diagram-shell[data-mode="brackets"] .annotation-dot {
+.diagram-shell[data-mode="brackets"][data-positioned="true"] .annotation-dot {
   display: none;
 }
 
-.diagram-shell[data-mode="brackets"] .annotation-token {
+.diagram-shell[data-mode="brackets"][data-positioned="true"] .annotation-token {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -1192,6 +1215,46 @@ html[data-custom-loading] .explainer {
 
   .presets-row {
     gap: 0.15rem 1.25rem;
+  }
+
+  /* Match ledger layout immediately on narrow viewports before JS runs (or without JS) */
+  .explainer:not([data-layout]) .header-editor {
+    width: 100%;
+    max-width: 36rem;
+  }
+
+  .explainer:not([data-layout]) .header-input {
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+    text-wrap: balance;
+    line-height: 1.5;
+    min-height: 1.5em;
+  }
+
+  .explainer:not([data-layout]) .token {
+    white-space: nowrap;
+    text-decoration: underline;
+    text-decoration-thickness: 1.5px;
+    text-underline-offset: 0.24em;
+  }
+
+  .diagram-shell[data-mode="brackets"]:not([data-positioned="true"]) {
+    min-height: 0;
+    margin-top: 1.75rem;
+    max-width: 36rem;
+  }
+
+  .diagram-shell[data-mode="brackets"]:not([data-positioned="true"]) .annotations {
+    display: flex;
+    flex-direction: column;
+    gap: 1.15rem;
+    padding-top: 0;
+  }
+
+  .diagram-shell[data-mode="brackets"]:not([data-positioned="true"]) .annotation {
+    column-gap: 0.85rem;
+    row-gap: 0.15rem;
+    padding-block: 0.15rem;
   }
 }
 

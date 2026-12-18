@@ -3,14 +3,6 @@
 
   const DEFAULT_HEADER = 'public, max-age=3600, stale-while-revalidate=86400';
 
-  const PRESETS = [
-    { label: 'Immutable', value: 'public, max-age=31536000, immutable' },
-    { label: 'CDN + SWR', value: 'public, max-age=3600, stale-while-revalidate=86400' },
-    { label: 'Private', value: 'private, no-cache' },
-    { label: 'No store', value: 'no-store' },
-    { label: 'Legacy bloat', value: 'no-cache, no-store, must-revalidate' },
-  ];
-
   // Real-world Cache-Control values observed in the Dec 2026 HTTP Archive crawl
   const REAL_WORLD_BANK = [
     'public, max-age=31536000, immutable',
@@ -1049,6 +1041,7 @@
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
+      DEFAULT_HEADER,
       KNOWN_DIRECTIVES,
       DIRECTIVE_NAME_RE,
       MAX_DELTA_SECONDS,
@@ -1250,30 +1243,24 @@
     }
   }
 
-  const presetButtons = [];
+  const presetButtons = Array.from(presetsEl.querySelectorAll('.preset-btn'));
 
   function initPresets() {
-    presetsEl.innerHTML = '';
-    for (const preset of PRESETS) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'preset-btn';
-      btn.textContent = preset.label;
-      btn.dataset.value = preset.value.toLowerCase();
+    for (const btn of presetButtons) {
+      const value = btn.dataset.value || '';
+      const label = btn.textContent.trim();
       btn.addEventListener('click', () => {
-        recordHistory(preset.value, { anchor: preset.value.length, focus: preset.value.length });
-        render(preset.value, { syncUrl: true });
-        announce(`Loaded ${preset.label} preset.`);
+        recordHistory(value, { anchor: value.length, focus: value.length });
+        render(value, { syncUrl: true });
+        announce(`Loaded ${label} preset.`);
       });
-      presetButtons.push(btn);
-      presetsEl.appendChild(btn);
     }
   }
 
   function updateActivePreset(currentValue) {
     const normalized = currentValue.trim().toLowerCase();
     for (const btn of presetButtons) {
-      btn.setAttribute('aria-pressed', btn.dataset.value === normalized ? 'true' : 'false');
+      btn.setAttribute('aria-pressed', (btn.dataset.value || '').toLowerCase() === normalized ? 'true' : 'false');
     }
   }
 
@@ -1336,12 +1323,6 @@
         segEl.style.setProperty('--seg-width', `${seg.widthPct.toFixed(2)}%`);
         if (seg.index !== null) {
           segEl.dataset.index = String(seg.index);
-          segEl.addEventListener('pointerenter', (e) => {
-            if (e.pointerType !== 'touch') setActiveIndex(seg.index);
-          });
-          segEl.addEventListener('pointerleave', (e) => {
-            if (e.pointerType !== 'touch') setActiveIndex(null);
-          });
         }
 
         const labelEl = document.createElement('span');
@@ -1459,14 +1440,6 @@
 
       content.append(tokLabel, title, body);
       li.append(dot, content);
-
-      li.addEventListener('pointerenter', (e) => {
-        if (e.pointerType !== 'touch') setActiveIndex(tok.index);
-      });
-      li.addEventListener('pointerleave', (e) => {
-        if (e.pointerType !== 'touch') setActiveIndex(null);
-      });
-
       annotationsEl.appendChild(li);
     }
 
@@ -1554,6 +1527,7 @@
     if (tokenEls.length === 0) {
       const desktopMode = window.innerWidth >= 760 ? 'brackets' : 'ledger';
       diagramShellEl.dataset.mode = desktopMode;
+      delete diagramShellEl.dataset.positioned;
       explainerEl.dataset.layout = desktopMode;
       diagramSvgEl.innerHTML = '';
       diagramShellEl.style.height = '';
@@ -1589,6 +1563,7 @@
 
     if (isNarrowViewport || tooManyTokens || wraps || overflows || crampedColumns) {
       diagramShellEl.dataset.mode = 'ledger';
+      delete diagramShellEl.dataset.positioned;
       explainerEl.dataset.layout = 'ledger';
       diagramSvgEl.innerHTML = '';
       diagramShellEl.style.height = '';
@@ -1614,6 +1589,7 @@
 
     // Desktop inline Reed-Kellogg bracket mode
     diagramShellEl.dataset.mode = 'brackets';
+    diagramShellEl.dataset.positioned = 'true';
     explainerEl.dataset.layout = 'brackets';
 
     const minColWidth = Math.min(185, maxColWidth);
@@ -1967,13 +1943,49 @@
     document.head.appendChild(s);
   }
 
-  // Initialize presets and load from URL (?cache-control=) or default preset
+  // Delegated hover highlighting for annotations and timeline segments (works for both static and dynamic DOM)
+  annotationsEl.addEventListener('pointerover', (e) => {
+    if (e.pointerType === 'touch') return;
+    const item = e.target.closest('.annotation[data-index]');
+    if (item) setActiveIndex(Number(item.dataset.index));
+  });
+  annotationsEl.addEventListener('pointerout', (e) => {
+    if (e.pointerType === 'touch') return;
+    const item = e.target.closest('.annotation[data-index]');
+    if (item && (!e.relatedTarget || !item.contains(e.relatedTarget))) {
+      setActiveIndex(null);
+    }
+  });
+  timelineEl.addEventListener('pointerover', (e) => {
+    if (e.pointerType === 'touch') return;
+    const seg = e.target.closest('.timeline-seg[data-index]');
+    if (seg) setActiveIndex(Number(seg.dataset.index));
+  });
+  timelineEl.addEventListener('pointerout', (e) => {
+    if (e.pointerType === 'touch') return;
+    const seg = e.target.closest('.timeline-seg[data-index]');
+    if (seg && (!e.relatedTarget || !seg.contains(e.relatedTarget))) {
+      setActiveIndex(null);
+    }
+  });
+
+  // Initialize presets and hydrate static HTML (or render custom ?cache-control= URL)
   initPresets();
   const params = new URLSearchParams(window.location.search);
-  const initialValue = params.get('cache-control') || DEFAULT_HEADER;
+  const customParam = params.get('cache-control');
+  const initialValue = customParam || DEFAULT_HEADER;
   recordHistory(initialValue, { anchor: initialValue.length, focus: initialValue.length });
   try {
-    render(initialValue, { syncUrl: false });
+    if (!customParam || customParam === DEFAULT_HEADER) {
+      // Static HTML already contains the default header, annotations, synthesis, fact, timeline, and presets
+      currentValue = DEFAULT_HEADER;
+      const { tokens } = parseHeader(DEFAULT_HEADER);
+      markDiagnostics(tokens);
+      currentTokens = tokens;
+      scheduleLayout();
+    } else {
+      render(initialValue, { syncUrl: false });
+    }
   } finally {
     delete document.documentElement.dataset.customLoading;
   }

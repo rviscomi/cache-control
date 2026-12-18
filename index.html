@@ -104,7 +104,7 @@
             aria-labelledby="header-input-label"
             aria-multiline="false"
             aria-invalid="false"
-            aria-describedby="synthesis-text synthesis-note"
+            aria-describedby="synthesis-text synthesis-use"
             tabindex="0"
             spellcheck="false"
             autocorrect="off"
@@ -117,7 +117,32 @@
         <div class="diagram-shell" id="diagram-shell" data-mode="brackets">
           <h2 class="visually-hidden">Directive breakdown</h2>
           <svg class="diagram-svg" id="diagram-svg" aria-hidden="true"></svg>
-          <ol class="annotations" id="annotations" role="list" aria-label="Directive explanations"></ol>
+          <ol class="annotations" id="annotations" role="list" aria-label="Directive explanations">
+            <li class="annotation" data-role="scope" data-index="0">
+              <span class="annotation-dot" aria-hidden="true"></span>
+              <div class="annotation-content">
+                <span class="annotation-token">public</span>
+                <h3 class="annotation-title">Any cache may store</h3>
+                <p class="annotation-body">Browsers, CDNs, and proxies can store this response.</p>
+              </div>
+            </li>
+            <li class="annotation" data-role="freshness" data-index="1">
+              <span class="annotation-dot" aria-hidden="true"></span>
+              <div class="annotation-content">
+                <span class="annotation-token">max-age=3600</span>
+                <h3 class="annotation-title">Fresh for 1 hour</h3>
+                <p class="annotation-body">Reused directly from cache for 3,600 seconds.</p>
+              </div>
+            </li>
+            <li class="annotation" data-role="stale" data-index="2">
+              <span class="annotation-dot" aria-hidden="true"></span>
+              <div class="annotation-content">
+                <span class="annotation-token">stale-while-revalidate=86400</span>
+                <h3 class="annotation-title">Stale grace · 1 day</h3>
+                <p class="annotation-body">Serves stale instantly while refreshing in the background.</p>
+              </div>
+            </li>
+          </ol>
         </div>
 
         <div class="synthesis-block" id="synthesis-block">
@@ -125,16 +150,44 @@
           <p class="synthesis-text" id="synthesis-text">Cached by browsers and CDNs for 1 hour, then served stale for up to 1 day while revalidating.</p>
           <p class="synthesis-use" id="synthesis-use">Best for CDN-cached HTML, feeds, or unhashed media where briefly serving stale content is acceptable.</p>
           <p class="synthesis-note" id="synthesis-note" hidden></p>
-          <p class="synthesis-fact" id="synthesis-fact" hidden></p>
+          <p class="synthesis-fact" id="synthesis-fact">Fact: <code class="inline-code" data-role="stale">stale-while-revalidate</code> appears on 3.0% of responses across the web.<cite class="synthesis-fact-source"> (<a href="https://httparchive.org" rel="noopener">HTTP Archive</a>, Dec 2026)</cite></p>
         </div>
 
-        <figure class="timeline" id="timeline" hidden></figure>
+        <figure class="timeline" id="timeline">
+          <figcaption class="visually-hidden">Relative caching lifecycle</figcaption>
+          <div class="timeline-track">
+            <span class="timeline-scope">Browser &amp; CDN</span>
+            <ol class="timeline-bar" role="list" aria-label="Browser &amp; CDN lifecycle phases">
+              <li class="timeline-seg" data-kind="fresh" data-index="1" style="flex: 3.56 1 0%; --seg-start: 0.00%; --seg-width: 36.14%;">
+                <span class="timeline-seg-label">Fresh · 1h</span>
+                <span class="timeline-seg-track" aria-hidden="true"><span class="timeline-seg-line"></span></span>
+                <span class="timeline-seg-tick"><span class="visually-hidden">at </span>0</span>
+              </li>
+              <li class="timeline-seg" data-kind="stale" data-index="2" style="flex: 4.94 1 0%; --seg-start: 36.14%; --seg-width: 50.15%;">
+                <span class="timeline-seg-label">Stale grace · +1d</span>
+                <span class="timeline-seg-track" aria-hidden="true"><span class="timeline-seg-line"></span></span>
+                <span class="timeline-seg-tick"><span class="visually-hidden">at </span>+1h</span>
+              </li>
+              <li class="timeline-seg" data-kind="revalidate" style="flex: 1.35 1 0%; --seg-start: 86.29%; --seg-width: 13.71%;">
+                <span class="timeline-seg-label">Revalidate</span>
+                <span class="timeline-seg-track" aria-hidden="true"><span class="timeline-seg-line"></span></span>
+                <span class="timeline-seg-tick"><span class="visually-hidden">at </span>+1d 1h</span>
+              </li>
+            </ol>
+          </div>
+        </figure>
       </section>
     </main>
 
     <footer class="footer">
       <div class="presets-row">
-        <div class="presets" id="presets" role="group" aria-label="Example Cache-Control presets"></div>
+        <div class="presets" id="presets" role="group" aria-label="Example Cache-Control presets">
+          <button type="button" class="preset-btn" data-value="public, max-age=31536000, immutable" aria-pressed="false">Immutable</button>
+          <button type="button" class="preset-btn" data-value="public, max-age=3600, stale-while-revalidate=86400" aria-pressed="true">CDN + SWR</button>
+          <button type="button" class="preset-btn" data-value="private, no-cache" aria-pressed="false">Private</button>
+          <button type="button" class="preset-btn" data-value="no-store" aria-pressed="false">No store</button>
+          <button type="button" class="preset-btn" data-value="no-cache, no-store, must-revalidate" aria-pressed="false">Legacy bloat</button>
+        </div>
         <span class="presets-divider" aria-hidden="true"></span>
         <button type="button" id="random-btn" class="preset-btn preset-random">
           <svg class="btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
