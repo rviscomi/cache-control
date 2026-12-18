@@ -887,7 +887,7 @@ html[data-custom-loading] .explainer {
   display: flex;
   flex-direction: column;
   gap: 1.35rem;
-  contain: layout style;
+  container: timeline / inline-size;
 }
 
 .timeline[hidden] {
@@ -936,11 +936,17 @@ html[data-custom-loading] .explainer {
   font-variant-numeric: tabular-nums;
 }
 
+.timeline-seg-track {
+  display: block;
+  width: 100%;
+  margin-top: auto;
+}
+
 .timeline-seg-line {
+  display: block;
   height: 3px;
   border-radius: 2px;
   width: 100%;
-  margin-top: auto;
   position: relative;
 }
 
@@ -964,7 +970,7 @@ html[data-custom-loading] .explainer {
   background: repeating-linear-gradient(
     90deg,
     var(--role-stale) 0 5px,
-    transparent 5px 8px
+    var(--bg) 5px 8px
   );
 }
 
@@ -976,7 +982,7 @@ html[data-custom-loading] .explainer {
   background: repeating-linear-gradient(
     90deg,
     var(--role-revalidate) 0 3px,
-    transparent 3px 6px
+    var(--bg) 3px 6px
   );
 }
 
@@ -988,7 +994,7 @@ html[data-custom-loading] .explainer {
   background: repeating-linear-gradient(
     90deg,
     var(--ink-subtle) 0 3px,
-    transparent 3px 6px
+    var(--bg) 3px 6px
   );
 }
 
@@ -1023,6 +1029,9 @@ html[data-custom-loading] .explainer {
 }
 
 @media (forced-colors: active) {
+  .timeline-seg-track::before {
+    border-top: 1px solid GrayText;
+  }
   .timeline-seg-line {
     border-top: 3px solid CanvasText;
   }
@@ -1190,7 +1199,7 @@ html[data-custom-loading] .explainer {
   }
 }
 
-@media (max-width: 520px) {
+@container timeline (inline-size <= 520px) {
   .timeline-bar {
     flex-direction: column;
     gap: 0.7rem;
@@ -1225,11 +1234,34 @@ html[data-custom-loading] .explainer {
     display: none;
   }
 
-  .timeline-seg-line {
+  .timeline-seg-track {
     grid-column: 1 / -1;
     grid-row: 2;
+    margin-top: 0;
+    position: relative;
+    height: 3px;
+    display: flex;
+    align-items: center;
   }
 
+  .timeline-seg-track::before {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    top: 50%;
+    height: 1px;
+    transform: translateY(-50%);
+    background: var(--rule);
+    border-radius: 1px;
+  }
+
+  .timeline-seg-line {
+    margin-inline-start: var(--seg-start, 0%);
+    inline-size: var(--seg-width, 100%);
+  }
+}
+
+@media (max-width: 520px) {
   .presets-divider {
     display: none;
   }

@@ -15,6 +15,7 @@ const {
   formatShortDuration,
   formatSecondsNote,
   findClosestDirective,
+  buildTimelineTracks,
 } = require('./app.js');
 
 describe('parseDeltaSeconds (RFC 9111 §1.2.2 delta-seconds = 1*DIGIT)', () => {
@@ -320,3 +321,50 @@ describe('inline directive note coloring', () => {
     assert.equal(getInlineDirectiveRole('max-age', '3600'), 'freshness');
   });
 });
+
+describe('buildTimelineTracks', () => {
+  it('computes contiguous proportional startPct and widthPct spans summing to 100%', () => {
+    const { tokens } = parseHeader('public, max-age=3600, stale-while-revalidate=86400');
+    const tracks = buildTimelineTracks(tokens);
+    assert.equal(tracks.length, 1);
+    assert.equal(tracks[0].scope, 'Browser & CDN');
+
+    const segs = tracks[0].segments;
+    assert.deepEqual(segs.map((s) => s.kind), ['fresh', 'stale', 'revalidate']);
+    assert.equal(segs[0].startPct, 0);
+
+    // Each segment starts where the previous one ends and total spans 100%
+    for (let i = 1; i < segs.length; i++) {
+      assert.ok(
+        Math.abs(segs[i].startPct - (segs[i - 1].startPct + segs[i - 1].widthPct)) < 1e-9,
+        `Segment ${i} should start where segment ${i - 1} ends`,
+      );
+    }
+    const last = segs[segs.length - 1];
+    assert.ok(Math.abs(last.startPct + last.widthPct - 100) < 1e-9);
+
+    // 1 day stale grace must be visibly wider than 1 hour fresh, and both wider than revalidate
+    assert.ok(segs[1].widthPct > segs[0].widthPct);
+    assert.ok(segs[0].widthPct > segs[2].widthPct);
+  });
+
+  it('builds parallel Browser and CDN tracks including full-width bypass track for private', () => {
+    const { tokens } = parseHeader('private, max-age=900');
+    const tracks = buildTimelineTracks(tokens);
+    assert.equal(tracks.length, 2);
+    assert.equal(tracks[0].scope, 'Browser');
+    assert.equal(tracks[1].scope, 'CDN / shared cache');
+    assert.equal(tracks[1].segments.length, 1);
+    assert.equal(tracks[1].segments[0].kind, 'bypass');
+    assert.equal(tracks[1].segments[0].startPct, 0);
+    assert.equal(tracks[1].segments[0].widthPct, 100);
+  });
+
+  it('returns empty array when no-store, no-cache, or no positive durations exist', () => {
+    for (const header of ['no-store', 'public, no-cache', 'max-age=0']) {
+      const { tokens } = parseHeader(header);
+      assert.deepEqual(buildTimelineTracks(tokens), []);
+    }
+  });
+});
+

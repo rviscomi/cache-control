@@ -696,6 +696,128 @@
     }
   }
 
+  /**
+   * Build normalized timeline tracks with proportional logarithmic segment spans.
+   * Returns an empty array when no positive caching windows exist.
+   */
+  function buildTimelineTracks(tokens) {
+    const map = new Map();
+    for (const t of tokens) {
+      if (!map.has(t.name)) map.set(t.name, t);
+    }
+
+    const has = (k) => map.has(k);
+    const validSecs = (k) => {
+      const t = map.get(k);
+      return t && typeof t.secs === 'number' && !Number.isNaN(t.secs) ? t.secs : null;
+    };
+
+    if (has('no-store') || has('no-cache')) {
+      return [];
+    }
+
+    const isPrivate = has('private');
+    const maxAge = validSecs('max-age');
+    const sMaxAge = isPrivate ? null : validSecs('s-maxage');
+    const swr = validSecs('stale-while-revalidate');
+    const sie = validSecs('stale-if-error');
+    const isImmutable = has('immutable');
+
+    const hasPositiveTime = (maxAge > 0) || (sMaxAge > 0) || (swr > 0) || (sie > 0);
+    if (!hasPositiveTime) {
+      return [];
+    }
+
+    // Build either 1 unified track or 2 parallel tracks (Browser vs CDN)
+    const rawTracks = [];
+    if (isPrivate) {
+      rawTracks.push({ scope: 'Browser', fresh: maxAge ?? 0, freshTok: map.get('max-age'), swr, sie });
+      rawTracks.push({ scope: 'CDN / shared cache', bypass: true, bypassTok: map.get('private') });
+    } else if (sMaxAge !== null && maxAge !== null && sMaxAge !== maxAge) {
+      rawTracks.push({ scope: 'Browser', fresh: maxAge, freshTok: map.get('max-age'), swr, sie });
+      rawTracks.push({ scope: 'CDN / shared cache', fresh: sMaxAge, freshTok: map.get('s-maxage'), swr, sie });
+    } else if (sMaxAge !== null) {
+      rawTracks.push({ scope: 'CDN / shared cache', fresh: sMaxAge, freshTok: map.get('s-maxage'), swr, sie });
+    } else {
+      rawTracks.push({ scope: 'Browser & CDN', fresh: maxAge ?? 0, freshTok: map.get('max-age'), swr, sie });
+    }
+
+    const swrTok = map.get('stale-while-revalidate');
+    const sieTok = map.get('stale-if-error');
+    const revalTok = map.get('must-revalidate') || map.get('proxy-revalidate');
+    const logWeight = (secs) => Math.max(1.2, Math.log10(secs + 10));
+
+    return rawTracks.map((track) => {
+      const segs = [];
+      let cursor = 0;
+
+      if (track.bypass) {
+        segs.push({
+          kind: 'bypass',
+          label: 'Not stored · always origin',
+          tick: '0',
+          weight: 1,
+          index: track.bypassTok ? track.bypassTok.index : null,
+        });
+      } else {
+        if (track.fresh > 0) {
+          segs.push({
+            kind: 'fresh',
+            label: isImmutable ? `Fresh · immutable · ${formatShortDuration(track.fresh)}` : `Fresh · ${formatShortDuration(track.fresh)}`,
+            tick: '0',
+            weight: logWeight(track.fresh),
+            index: track.freshTok ? track.freshTok.index : null,
+          });
+          cursor += track.fresh;
+        }
+
+        if (track.swr > 0) {
+          segs.push({
+            kind: 'stale',
+            label: `Stale grace · +${formatShortDuration(track.swr)}`,
+            tick: cursor === 0 ? '0' : `+${formatShortDuration(cursor)}`,
+            weight: logWeight(track.swr),
+            index: swrTok ? swrTok.index : null,
+          });
+          cursor += track.swr;
+        }
+
+        if (track.sie > 0 && (track.swr === null || track.sie > track.swr)) {
+          const extraSie = track.swr > 0 ? track.sie - track.swr : track.sie;
+          segs.push({
+            kind: 'error',
+            label: `On error · +${formatShortDuration(track.sie)}`,
+            tick: cursor === 0 ? '0' : `+${formatShortDuration(cursor)}`,
+            weight: Math.max(1.1, logWeight(extraSie) * 0.85),
+            index: sieTok ? sieTok.index : null,
+          });
+          cursor += extraSie;
+        }
+
+        segs.push({
+          kind: 'revalidate',
+          label: has('must-revalidate') ? 'Must revalidate' : 'Revalidate',
+          tick: cursor === 0 ? '0' : `+${formatShortDuration(cursor)}`,
+          weight: 1.35,
+          index: revalTok ? revalTok.index : null,
+        });
+      }
+
+      const totalWeight = segs.reduce((sum, s) => sum + s.weight, 0) || 1;
+      let offsetWeight = 0;
+      const segments = segs.map((seg, i) => {
+        const startPct = (offsetWeight / totalWeight) * 100;
+        const widthPct = i === segs.length - 1
+          ? Math.max(0, 100 - startPct)
+          : (seg.weight / totalWeight) * 100;
+        offsetWeight += seg.weight;
+        return { ...seg, startPct, widthPct };
+      });
+
+      return { scope: track.scope, segments };
+    });
+  }
+
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
       KNOWN_DIRECTIVES,
@@ -710,6 +832,7 @@
       synthesize,
       markDiagnostics,
       getInlineDirectiveRole,
+      buildTimelineTracks,
     };
   }
 
@@ -1023,54 +1146,11 @@
   function renderTimeline(tokens) {
     timelineEl.innerHTML = '';
 
-    const map = new Map();
-    for (const t of tokens) {
-      if (!map.has(t.name)) map.set(t.name, t);
-    }
-
-    const has = (k) => map.has(k);
-    const validSecs = (k) => {
-      const t = map.get(k);
-      return t && typeof t.secs === 'number' && !Number.isNaN(t.secs) ? t.secs : null;
-    };
-
-    if (has('no-store') || has('no-cache')) {
+    const tracks = buildTimelineTracks(tokens);
+    if (!tracks.length) {
       timelineEl.hidden = true;
       return;
     }
-
-    const isPrivate = has('private');
-    const maxAge = validSecs('max-age');
-    const sMaxAge = isPrivate ? null : validSecs('s-maxage');
-    const swr = validSecs('stale-while-revalidate');
-    const sie = validSecs('stale-if-error');
-    const isImmutable = has('immutable');
-
-    const hasPositiveTime = (maxAge > 0) || (sMaxAge > 0) || (swr > 0) || (sie > 0);
-    if (!hasPositiveTime) {
-      timelineEl.hidden = true;
-      return;
-    }
-
-    // Build either 1 unified track or 2 parallel tracks (Browser vs CDN)
-    const tracks = [];
-    if (isPrivate) {
-      tracks.push({ scope: 'Browser', fresh: maxAge ?? 0, freshTok: map.get('max-age'), swr, sie });
-      tracks.push({ scope: 'CDN / shared cache', bypass: true, bypassTok: map.get('private') });
-    } else if (sMaxAge !== null && maxAge !== null && sMaxAge !== maxAge) {
-      tracks.push({ scope: 'Browser', fresh: maxAge, freshTok: map.get('max-age'), swr, sie });
-      tracks.push({ scope: 'CDN / shared cache', fresh: sMaxAge, freshTok: map.get('s-maxage'), swr, sie });
-    } else if (sMaxAge !== null) {
-      tracks.push({ scope: 'CDN / shared cache', fresh: sMaxAge, freshTok: map.get('s-maxage'), swr, sie });
-    } else {
-      tracks.push({ scope: 'Browser & CDN', fresh: maxAge ?? 0, freshTok: map.get('max-age'), swr, sie });
-    }
-
-    const swrTok = map.get('stale-while-revalidate');
-    const sieTok = map.get('stale-if-error');
-    const revalTok = map.get('must-revalidate') || map.get('proxy-revalidate');
-
-    const logWeight = (secs) => Math.max(1.2, Math.log10(secs + 10));
 
     const caption = document.createElement('figcaption');
     caption.className = 'visually-hidden';
@@ -1090,66 +1170,13 @@
       barEl.setAttribute('role', 'list');
       barEl.setAttribute('aria-label', `${track.scope} lifecycle phases`);
 
-      const segs = [];
-      let cursor = 0;
-
-      if (track.bypass) {
-        segs.push({
-          kind: 'bypass',
-          label: 'Not stored · always origin',
-          tick: '0',
-          weight: 1,
-          index: track.bypassTok ? track.bypassTok.index : null,
-        });
-      } else {
-        if (track.fresh > 0) {
-          segs.push({
-            kind: 'fresh',
-            label: isImmutable ? `Fresh · immutable · ${formatShortDuration(track.fresh)}` : `Fresh · ${formatShortDuration(track.fresh)}`,
-            tick: '0',
-            weight: logWeight(track.fresh),
-            index: track.freshTok ? track.freshTok.index : null,
-          });
-          cursor += track.fresh;
-        }
-
-        if (track.swr > 0) {
-          segs.push({
-            kind: 'stale',
-            label: `Stale grace · +${formatShortDuration(track.swr)}`,
-            tick: cursor === 0 ? '0' : `+${formatShortDuration(cursor)}`,
-            weight: logWeight(track.swr),
-            index: swrTok ? swrTok.index : null,
-          });
-          cursor += track.swr;
-        }
-
-        if (track.sie > 0 && (track.swr === null || track.sie > track.swr)) {
-          const extraSie = track.swr > 0 ? track.sie - track.swr : track.sie;
-          segs.push({
-            kind: 'error',
-            label: `On error · +${formatShortDuration(track.sie)}`,
-            tick: cursor === 0 ? '0' : `+${formatShortDuration(cursor)}`,
-            weight: Math.max(1.1, logWeight(extraSie) * 0.85),
-            index: sieTok ? sieTok.index : null,
-          });
-          cursor += extraSie;
-        }
-
-        segs.push({
-          kind: 'revalidate',
-          label: has('must-revalidate') ? 'Must revalidate' : 'Revalidate',
-          tick: cursor === 0 ? '0' : `+${formatShortDuration(cursor)}`,
-          weight: 1.35,
-          index: revalTok ? revalTok.index : null,
-        });
-      }
-
-      for (const seg of segs) {
+      for (const seg of track.segments) {
         const segEl = document.createElement('li');
         segEl.className = 'timeline-seg';
         segEl.dataset.kind = seg.kind;
         segEl.style.flex = `${seg.weight.toFixed(2)} 1 0%`;
+        segEl.style.setProperty('--seg-start', `${seg.startPct.toFixed(2)}%`);
+        segEl.style.setProperty('--seg-width', `${seg.widthPct.toFixed(2)}%`);
         if (seg.index !== null) {
           segEl.dataset.index = String(seg.index);
           segEl.addEventListener('pointerenter', () => setActiveIndex(seg.index));
@@ -1160,9 +1187,13 @@
         labelEl.className = 'timeline-seg-label';
         labelEl.textContent = seg.label;
 
+        const segTrackEl = document.createElement('span');
+        segTrackEl.className = 'timeline-seg-track';
+        segTrackEl.setAttribute('aria-hidden', 'true');
+
         const lineEl = document.createElement('span');
         lineEl.className = 'timeline-seg-line';
-        lineEl.setAttribute('aria-hidden', 'true');
+        segTrackEl.appendChild(lineEl);
 
         const tickEl = document.createElement('span');
         tickEl.className = 'timeline-seg-tick';
@@ -1171,7 +1202,7 @@
         tickPrefix.textContent = 'at ';
         tickEl.append(tickPrefix, document.createTextNode(seg.tick));
 
-        segEl.append(labelEl, lineEl, tickEl);
+        segEl.append(labelEl, segTrackEl, tickEl);
         barEl.appendChild(segEl);
       }
 
