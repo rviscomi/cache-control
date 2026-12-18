@@ -1037,13 +1037,31 @@
     return null;
   }
 
+  // Standard 6-sided die pip coordinates inside the 16x16 SVG icon
+  const DICE_PIPS = Object.freeze({
+    1: [[8, 8]],
+    2: [[5.5, 5.5], [10.5, 10.5]],
+    3: [[5.5, 5.5], [8, 8], [10.5, 10.5]],
+    4: [[5.5, 5.5], [10.5, 5.5], [5.5, 10.5], [10.5, 10.5]],
+    5: [[5.5, 5.5], [10.5, 5.5], [8, 8], [5.5, 10.5], [10.5, 10.5]],
+    6: [[5.5, 5.2], [10.5, 5.2], [5.5, 8], [10.5, 8], [5.5, 10.8], [10.5, 10.8]],
+  });
+
+  function nextDieFace(currentFace, random = Math.random) {
+    const faces = [1, 2, 3, 4, 5, 6].filter((face) => face !== currentFace);
+    const index = Math.min(faces.length - 1, Math.floor(random() * faces.length));
+    return faces[index];
+  }
+
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
       DEFAULT_HEADER,
       REAL_WORLD_BANK,
+      DICE_PIPS,
       KNOWN_DIRECTIVES,
       DIRECTIVE_NAME_RE,
       MAX_DELTA_SECONDS,
+      nextDieFace,
       formatDuration,
       formatShortDuration,
       formatSecondsNote,
@@ -1745,7 +1763,63 @@
     return randomBag.pop();
   }
 
-  document.getElementById('random-btn').addEventListener('click', () => {
+  const randomBtnEl = document.getElementById('random-btn');
+  const diceIconEl = randomBtnEl.querySelector('.dice-icon');
+  const dicePipsEl = diceIconEl ? diceIconEl.querySelector('.dice-pips') : null;
+  let currentDieFace = Number(diceIconEl?.dataset.face) || 5;
+  let diceSwapTimer = null;
+
+  function renderDiePips(face) {
+    if (!diceIconEl || !dicePipsEl) return;
+    const coords = DICE_PIPS[face] || DICE_PIPS[5];
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const circles = coords.map(([cx, cy]) => {
+      const circle = document.createElementNS(svgNS, 'circle');
+      circle.setAttribute('cx', String(cx));
+      circle.setAttribute('cy', String(cy));
+      circle.setAttribute('r', '0.9');
+      return circle;
+    });
+    dicePipsEl.replaceChildren(...circles);
+    diceIconEl.dataset.face = String(face);
+  }
+
+  function rollDiceIcon() {
+    if (!diceIconEl || !dicePipsEl) return;
+    const nextFace = nextDieFace(currentDieFace);
+    currentDieFace = nextFace;
+    clearTimeout(diceSwapTimer);
+    diceSwapTimer = null;
+
+    const prefersReducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReducedMotion) {
+      renderDiePips(nextFace);
+      return;
+    }
+
+    const spinDir = Math.random() < 0.5 ? 1 : -1;
+    diceIconEl.style.setProperty('--dice-spin-dir', String(spinDir));
+    diceIconEl.classList.remove('is-rolling');
+    void diceIconEl.getBoundingClientRect();
+    diceIconEl.classList.add('is-rolling');
+
+    // Swap pips at the apex of the tumble
+    diceSwapTimer = setTimeout(() => {
+      renderDiePips(nextFace);
+      diceSwapTimer = null;
+    }, 140);
+  }
+
+  if (diceIconEl) {
+    diceIconEl.addEventListener('animationend', (e) => {
+      if (e.animationName === 'dice-roll') {
+        diceIconEl.classList.remove('is-rolling');
+      }
+    });
+  }
+
+  randomBtnEl.addEventListener('click', () => {
+    rollDiceIcon();
     const picked = nextRandomHeader(currentValue);
     recordHistory(picked, { anchor: picked.length, focus: picked.length });
     render(picked, { syncUrl: true });

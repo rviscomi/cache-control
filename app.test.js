@@ -8,8 +8,10 @@ const path = require('node:path');
 const {
   DEFAULT_HEADER,
   REAL_WORLD_BANK,
+  DICE_PIPS,
   DIRECTIVE_NAME_RE,
   MAX_DELTA_SECONDS,
+  nextDieFace,
   parseDeltaSeconds,
   explainDirective,
   parseHeader,
@@ -580,4 +582,41 @@ describe('REAL_WORLD_BANK', () => {
     assert.equal(REAL_WORLD_BANK.length, 30);
   });
 });
+
+describe('random button dice re-roll', () => {
+  it('defines valid pip coordinates for faces 1 through 6', () => {
+    for (let face = 1; face <= 6; face++) {
+      const pips = DICE_PIPS[face];
+      assert.ok(Array.isArray(pips), `Expected pip coordinates array for face ${face}`);
+      assert.equal(pips.length, face, `Expected ${face} pips for face ${face}`);
+      for (const [cx, cy] of pips) {
+        assert.ok(cx > 3 && cx < 13, `Expected cx=${cx} inside die border for face ${face}`);
+        assert.ok(cy > 3 && cy < 13, `Expected cy=${cy} inside die border for face ${face}`);
+      }
+    }
+  });
+
+  it('never repeats the current die face across all valid random outputs', () => {
+    for (let current = 1; current <= 6; current++) {
+      const seen = new Set();
+      for (const r of [0, 0.19, 0.2, 0.4, 0.6, 0.8, 0.999999]) {
+        const next = nextDieFace(current, () => r);
+        assert.ok(next >= 1 && next <= 6, `Expected face in 1..6, got ${next}`);
+        assert.notEqual(next, current, `Expected nextDieFace(${current}) not to repeat ${current}`);
+        seen.add(next);
+      }
+      assert.equal(seen.size, 5, `Expected all 5 other faces reachable from ${current}`);
+    }
+  });
+
+  it('matches initial face 5 pips in index.html', () => {
+    const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+    assert.ok(html.includes('class="btn-icon dice-icon"'));
+    assert.ok(html.includes('data-face="5"'));
+    for (const [cx, cy] of DICE_PIPS[5]) {
+      assert.ok(html.includes(`<circle cx="${cx}" cy="${cy}" r="0.9"/>`));
+    }
+  });
+});
+
 
