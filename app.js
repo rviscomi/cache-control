@@ -481,11 +481,23 @@
     }
 
     const map = new Map();
+    const duplicates = [];
+    const seenValid = new Set();
     for (const t of tokens) {
       if (!map.has(t.name)) map.set(t.name, t);
+      if (t.diagnostic !== 'error') {
+        if (seenValid.has(t.name) && !duplicates.includes(t.name)) {
+          duplicates.push(t.name);
+        }
+        seenValid.add(t.name);
+      }
     }
 
     const has = (k) => map.has(k);
+    const hasValid = (k) => {
+      const t = map.get(k);
+      return Boolean(t && t.diagnostic !== 'error');
+    };
     const validSecs = (k) => {
       const t = map.get(k);
       return t && typeof t.secs === 'number' && !Number.isNaN(t.secs) ? t.secs : null;
@@ -496,12 +508,12 @@
       : `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]}`;
 
     const notes = [];
-    if (has('public') && has('private')) {
+    if (hasValid('public') && hasValid('private')) {
       notes.push('Conflict: public and private contradict each other; private takes precedence.');
     }
-    if (has('no-store')) {
-      const overridden = ['public', 'private', 'max-age', 's-maxage', 'immutable', 'stale-while-revalidate', 'stale-if-error'].filter(has);
-      const redundant = ['no-cache', 'must-revalidate', 'proxy-revalidate'].filter(has);
+    if (hasValid('no-store')) {
+      const overridden = ['public', 'private', 'max-age', 's-maxage', 'immutable', 'stale-while-revalidate', 'stale-if-error'].filter(hasValid);
+      const redundant = ['no-cache', 'must-revalidate', 'proxy-revalidate'].filter(hasValid);
 
       if (overridden.length > 0 && redundant.length > 0) {
         notes.push(`Note: no-store prevents all storage, overriding ${formatList(overridden)} and making ${formatList(redundant)} redundant.`);
@@ -511,21 +523,33 @@
         notes.push(`Note: no-store prevents all storage, making ${formatList(redundant)} redundant.`);
       }
     }
-    if (has('private') && has('s-maxage')) {
-      notes.push('Note: private forbids shared caches from storing, so s-maxage has no effect.');
+    if (hasValid('private') && !hasValid('no-store')) {
+      const sharedOnly = ['s-maxage', 'proxy-revalidate'].filter(hasValid);
+      if (sharedOnly.length > 0) {
+        const verb = sharedOnly.length === 1 ? 'has' : 'have';
+        notes.push(`Note: private forbids shared caches from storing, so ${formatList(sharedOnly)} ${verb} no effect.`);
+      }
     }
-    if (has('no-cache') && !has('no-store')) {
-      if (validSecs('max-age') > 0) {
-        notes.push('Note: no-cache forces revalidation on every request even while max-age is set.');
+    if (hasValid('no-cache') && !hasValid('no-store')) {
+      const overriddenTtl = [];
+      if (validSecs('max-age') > 0) overriddenTtl.push('max-age');
+      if (validSecs('s-maxage') > 0 && !hasValid('private')) overriddenTtl.push('s-maxage');
+      if (overriddenTtl.length > 0) {
+        const verb = overriddenTtl.length === 1 ? 'is' : 'are';
+        notes.push(`Note: no-cache forces revalidation on every request even while ${formatList(overriddenTtl)} ${verb} set.`);
       }
       const redundantWithNoCache = [];
       if (validSecs('max-age') === 0) redundantWithNoCache.push('max-age=0');
-      if (validSecs('s-maxage') === 0 && !has('private')) redundantWithNoCache.push('s-maxage=0');
-      if (has('must-revalidate')) redundantWithNoCache.push('must-revalidate');
-      if (has('proxy-revalidate') && !has('private')) redundantWithNoCache.push('proxy-revalidate');
+      if (validSecs('s-maxage') === 0 && !hasValid('private')) redundantWithNoCache.push('s-maxage=0');
+      if (hasValid('must-revalidate')) redundantWithNoCache.push('must-revalidate');
+      if (hasValid('proxy-revalidate') && !hasValid('private')) redundantWithNoCache.push('proxy-revalidate');
       if (redundantWithNoCache.length > 0) {
         notes.push(`Note: no-cache already forces revalidation on every request, making ${formatList(redundantWithNoCache)} redundant.`);
       }
+    }
+    if (duplicates.length > 0) {
+      const verb = duplicates.length === 1 ? 'appears' : 'appear';
+      notes.push(`Note: ${formatList(duplicates)} ${verb} more than once; only the first occurrence takes effect.`);
     }
 
     if (has('no-store')) {
@@ -662,7 +686,8 @@
         hasNoCache && (
           tok.name === 'must-revalidate' ||
           tok.name === 'proxy-revalidate' ||
-          ((tok.name === 'max-age' || tok.name === 's-maxage') && tok.secs === 0)
+          tok.name === 'max-age' ||
+          tok.name === 's-maxage'
         )
       ) {
         tok.diagnostic = 'superseded';

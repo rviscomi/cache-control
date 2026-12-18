@@ -212,6 +212,77 @@ describe('markDiagnostics', () => {
       ['superseded', 'superseded', 'superseded', 'superseded'],
     );
   });
+
+  it('marks max-age>0 and s-maxage>0 as superseded when no-cache is present', () => {
+    const { tokens } = parseHeader('no-cache, max-age=3600, s-maxage=600');
+    markDiagnostics(tokens);
+    assert.equal(tokens[0].diagnostic, undefined);
+    assert.equal(tokens[1].diagnostic, 'superseded');
+    assert.equal(tokens[2].diagnostic, 'superseded');
+    const { note } = synthesize(tokens);
+    assert.equal(note, 'Note: no-cache forces revalidation on every request even while max-age and s-maxage are set.');
+  });
+
+  it('emits notes for private + proxy-revalidate and duplicate directives', () => {
+    const priv = parseHeader('private, proxy-revalidate').tokens;
+    markDiagnostics(priv);
+    assert.equal(priv[1].diagnostic, 'superseded');
+    assert.equal(
+      synthesize(priv).note,
+      'Note: private forbids shared caches from storing, so proxy-revalidate has no effect.',
+    );
+
+    const dup = parseHeader('max-age=60, max-age=3600').tokens;
+    markDiagnostics(dup);
+    assert.equal(dup[1].diagnostic, 'superseded');
+    assert.equal(
+      synthesize(dup).note,
+      'Note: max-age appears more than once; only the first occurrence takes effect.',
+    );
+  });
+
+  it('maintains bidirectional invariant: note exists iff at least one directive has a warning underline', () => {
+    const cases = [
+      '',
+      'public, max-age=3600, stale-while-revalidate=86400',
+      'public, max-age=31536000, immutable',
+      'private, no-cache',
+      'no-store',
+      'no-transform',
+      'max-age=14_400',
+      'no-store, max-age=14_400',
+      'private, s-maxage=abc',
+      'public, private, max-age=60',
+      'no-store, max-age=3600',
+      'no-store, no-cache, must-revalidate',
+      'no-store, private, s-maxage=60',
+      'private, s-maxage=3600',
+      'private, proxy-revalidate',
+      'private, s-maxage=3600, proxy-revalidate',
+      'no-cache, max-age=3600',
+      'no-cache, s-maxage=3600',
+      'no-cache, max-age=0',
+      'private, max-age=0, no-cache',
+      'no-cache, max-age=0, must-revalidate',
+      'no-cache, proxy-revalidate',
+      'max-age=60, max-age=3600',
+      'public, public, max-age=60, max-age=3600',
+      'max-age=60, max-age=14_400',
+    ];
+
+    for (const header of cases) {
+      const { tokens } = parseHeader(header);
+      markDiagnostics(tokens);
+      const { note } = synthesize(tokens);
+      const hasNote = note.length > 0;
+      const hasWarningUnderline = tokens.some((t) => t.diagnostic === 'superseded');
+      assert.equal(
+        hasNote,
+        hasWarningUnderline,
+        `Mismatch for "${header}": hasNote=${hasNote} ("${note}") vs hasWarningUnderline=${hasWarningUnderline}`,
+      );
+    }
+  });
 });
 
 describe('inline directive note coloring', () => {
