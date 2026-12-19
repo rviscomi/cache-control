@@ -2081,9 +2081,9 @@
         const url = new URL(window.location.href);
         const trimmed = raw.trim();
         if (!trimmed || trimmed === DEFAULT_HEADER) {
-          url.searchParams.delete('cache-control');
+          url.searchParams.delete('v');
         } else {
-          url.searchParams.set('cache-control', trimmed);
+          url.searchParams.set('v', trimmed);
         }
         window.history.replaceState(null, '', url.toString());
       }, 150);
@@ -2570,9 +2570,9 @@
     const url = new URL(window.location.href);
     const trimmed = raw.trim();
     if (!trimmed || trimmed === DEFAULT_HEADER) {
-      url.searchParams.delete('cache-control');
+      url.searchParams.delete('v');
     } else {
-      url.searchParams.set('cache-control', trimmed);
+      url.searchParams.set('v', trimmed);
     }
 
     try {
@@ -2657,10 +2657,10 @@
     }
   });
 
-  // Initialize presets and hydrate static HTML (or render custom ?cache-control= URL)
+  // Initialize presets and hydrate static HTML (or render custom ?v= URL)
   initPresets();
   const params = new URLSearchParams(window.location.search);
-  const customParam = params.get('cache-control');
+  const customParam = params.get('v');
   const initialValue = customParam || DEFAULT_HEADER;
   recordHistory(initialValue, { anchor: initialValue.length, focus: initialValue.length });
   try {

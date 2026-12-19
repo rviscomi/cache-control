@@ -2,14 +2,14 @@
 
 An ultra-minimal visual explainer for HTTP `Cache-Control` response headers.
 
-**[Try it live →](https://rviscomi.github.io/cache-control/)**
+**[Try it live →](https://cache-control.rviscomi.dev/)**
 
 ## Features
 
 - **The header is the diagram**: Click, type, or paste any `Cache-Control` header directly into the hero to see live color-coded syntax and aligned annotations (Reed-Kellogg brackets on desktop, dot-anchored vertical ledger on mobile and long headers).
 - **Plain-English synthesis & diagnostics**: Translates RFC 9111 directives and durations (`max-age=31536000` → `1 year`) into real browser vs. CDN caching behavior, with wavy underlines and callouts for redundant, superseded, malformed, or unknown directives.
 - **Relative caching lifecycle timeline**: Visualizes fresh, stale-while-revalidate, stale-if-error, and revalidation phases across browser and shared caches.
-- **Shareable URLs**: Edits sync to `?cache-control=...` for one-click link sharing (`Copy link`), alongside curated presets and a real-world HTTP Archive randomizer.
+- **Shareable URLs**: Edits sync to `?v=...` for one-click link sharing (`Copy link`), alongside curated presets and a real-world HTTP Archive randomizer.
 - **Zero dependencies, zero build step**: Plain static HTML, CSS, and vanilla JS with light/dark mode, forced-colors support, and keyboard navigation (`Cmd/Ctrl+K` to edit).
 
 ## Local development

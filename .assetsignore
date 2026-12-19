@@ -1,0 +1,15 @@
+.git
+.gitignore
+.assetsignore
+.impeccable
+.wrangler
+node_modules
+worker
+AGENTS.md
+DESIGN.md
+PRODUCT.md
+README.md
+app.test.js
+package.json
+package-lock.json
+wrangler.jsonc
