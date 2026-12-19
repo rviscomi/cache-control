@@ -173,7 +173,7 @@ export function normalizeBankEntries(entries, limit = 100) {
       .filter(Boolean);
     if (directives.length === 0) continue;
     const normalized = directives.join(', ');
-    const canonicalKey = [...directives].sort().join(', ');
+    const canonicalKey = directives.toSorted().join(', ');
     if (seen.has(canonicalKey)) continue;
     seen.add(canonicalKey);
     result.push(normalized);
@@ -315,7 +315,7 @@ function getLatestCrawlDate(projectId) {
     );
   } catch (err) {
     const detail = (err.stderr || err.stdout || err.message || '').toString().trim();
-    throw new Error(`bq head failed: ${detail}`);
+    throw new Error(`bq head failed: ${detail}`, { cause: err });
   }
   const rows = JSON.parse(out);
   const date = rows?.[0]?.date;
@@ -376,7 +376,7 @@ function runBigQuery(sql, opts) {
     });
   } catch (err) {
     const detail = (err.stderr || err.stdout || err.message || '').toString().trim();
-    throw new Error(`bq query failed: ${detail}`);
+    throw new Error(`bq query failed: ${detail}`, { cause: err });
   }
 }
 

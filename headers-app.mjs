@@ -118,7 +118,11 @@ const pageEl = document.querySelector('.page');
 const mainEl = document.getElementById('main');
 const explainerEl = document.querySelector('.explainer');
 const brandNameEl = document.getElementById('brand-name');
+const headerSwitcherBtnEl = document.getElementById('header-switcher-btn');
 const headerSwitcherEl = document.getElementById('header-switcher');
+const headerSwitcherMenuEl = headerSwitcherEl?.querySelector('[focusgroup~="menu"]');
+const keyBtnEl = document.getElementById('key-btn');
+const colorKeyEl = document.getElementById('color-key');
 const rawBtnEl = document.getElementById('raw-btn');
 const rawBtnLabelEl = document.getElementById('raw-btn-label');
 const keyRolesListEl = document.getElementById('key-roles-list');
@@ -166,6 +170,52 @@ const liveAnnouncerEl = document.getElementById('live-announcer');
 // TODO(baseline/contenteditable-plaintextonly): Remove isContentEditable fallback and formatting keydown guard.
 if (!headerInputEl.isContentEditable) {
   headerInputEl.contentEditable = 'true';
+}
+
+const supportsFocusGroup = 'focusGroup' in HTMLElement.prototype;
+const supportsPositionArea =
+  typeof CSS !== 'undefined' &&
+  typeof CSS.supports === 'function' &&
+  CSS.supports('position-area', 'block-end');
+const supportsScrollDrivenAnimations =
+  typeof CSS !== 'undefined' &&
+  typeof CSS.supports === 'function' &&
+  CSS.supports('animation-timeline', 'scroll()');
+
+function createSeverityIndicator(sev) {
+  const dot = document.createElement('span');
+  dot.className = 'group-dot';
+  dot.dataset.severity = sev;
+  dot.setAttribute('aria-hidden', 'true');
+  const sr = document.createElement('span');
+  sr.className = 'visually-hidden';
+  sr.textContent = sev === 'error' ? ' (has errors)' : ' (has warnings)';
+  return [dot, sr];
+}
+
+// TODO(baseline/scroll-driven-animations): Remove IntersectionObserver edge-fade fallback for .group-tabs.
+let groupTabsFadeObserver = null;
+function syncGroupTabsEdgeFades() {
+  if (supportsScrollDrivenAnimations || !groupTabsEl) return;
+  if (groupTabsFadeObserver) {
+    groupTabsFadeObserver.disconnect();
+    groupTabsFadeObserver = null;
+  }
+  const tabs = Array.from(groupTabsEl.querySelectorAll('.group-tab[data-group]'));
+  if (tabs.length === 0) {
+    groupTabsEl.classList.remove('more-start', 'more-end');
+    return;
+  }
+  const first = tabs[0];
+  const last = tabs[tabs.length - 1];
+  groupTabsFadeObserver = new IntersectionObserver((entries) => {
+    for (const { target, intersectionRatio } of entries) {
+      if (target === first) groupTabsEl.classList.toggle('more-start', intersectionRatio < 1);
+      if (target === last) groupTabsEl.classList.toggle('more-end', intersectionRatio < 1);
+    }
+  }, { root: groupTabsEl, threshold: 1, rootMargin: '1px' });
+  groupTabsFadeObserver.observe(first);
+  if (last !== first) groupTabsFadeObserver.observe(last);
 }
 
 // App state
@@ -590,13 +640,18 @@ function renderMultiHeaderBar() {
       btn.type = 'button';
       btn.className = 'group-tab';
       btn.id = `group-tab-${g.id}`;
+      // Keep explicit role="tab" alongside focusgroup="tablist" so aria-selected
+      // exposes selectable/selected in the accessibility tree across browsers.
       btn.setAttribute('role', 'tab');
-      btn.setAttribute('aria-controls', 'header-panel');
       btn.dataset.group = g.id;
     }
 
     btn.setAttribute('aria-selected', String(isSelected));
-    btn.tabIndex = isSelected ? 0 : -1;
+    btn.toggleAttribute('focusgroupstart', isSelected);
+    // TODO(baseline/focusgroup): Remove roving tabIndex updates when native focusgroup handles tab stops.
+    if (!supportsFocusGroup) {
+      btn.tabIndex = isSelected ? 0 : -1;
+    }
 
     const labelText = document.createTextNode(g.label);
     const countSpan = document.createElement('span');
@@ -605,11 +660,7 @@ function renderMultiHeaderBar() {
     const nodes = [labelText, countSpan];
 
     if (sev) {
-      const dot = document.createElement('span');
-      dot.className = 'group-dot';
-      dot.dataset.severity = sev;
-      dot.setAttribute('aria-label', sev === 'error' ? 'has errors' : 'has warnings');
-      nodes.push(dot);
+      nodes.push(...createSeverityIndicator(sev));
     }
     btn.replaceChildren(...nodes);
 
@@ -621,6 +672,12 @@ function renderMultiHeaderBar() {
 
   for (const [id, el] of existingTabs.entries()) {
     if (!keepIds.has(id)) el.remove();
+  }
+
+  syncGroupTabsEdgeFades();
+  const activeTabEl = document.getElementById(`group-tab-${state.activeGroup}`);
+  if (activeTabEl && typeof activeTabEl.scrollIntoView === 'function') {
+    activeTabEl.scrollIntoView({ block: 'nearest', inline: 'nearest', container: 'nearest' });
   }
 
   // Interplay banner for active group
@@ -669,11 +726,7 @@ function renderMultiHeaderBar() {
     pagerCurrentEl.replaceChildren(document.createTextNode(label));
     const sev = getEntrySeverity(activeEntry);
     if (sev) {
-      const dot = document.createElement('span');
-      dot.className = 'group-dot';
-      dot.dataset.severity = sev;
-      dot.setAttribute('aria-label', sev === 'error' ? 'has errors' : 'has warnings');
-      pagerCurrentEl.append(dot);
+      pagerCurrentEl.append(...createSeverityIndicator(sev));
     }
     pagerPrevEl.setAttribute('aria-disabled', String(activeIdx <= 0));
     pagerNextEl.setAttribute('aria-disabled', String(activeIdx >= groupEntries.length - 1));
@@ -691,11 +744,7 @@ function renderMultiHeaderBar() {
       chip.textContent = getEntryDisplayLabel(item, groupEntries);
       const itemSev = getEntrySeverity(item);
       if (itemSev) {
-        const dot = document.createElement('span');
-        dot.className = 'group-dot';
-        dot.dataset.severity = itemSev;
-        dot.setAttribute('aria-label', itemSev === 'error' ? 'has errors' : 'has warnings');
-        chip.append(dot);
+        chip.append(...createSeverityIndicator(itemSev));
       }
       sibFrag.append(chip);
     }
@@ -1330,18 +1379,163 @@ function clearRawDialogError() {
   if (!rawDialogErrorEl) return;
   rawDialogErrorEl.hidden = true;
   rawDialogErrorEl.textContent = '';
-  rawDialogInputEl.removeAttribute('aria-invalid');
-  rawDialogInputEl.removeAttribute('aria-describedby');
+  rawDialogInputEl.setAttribute('aria-invalid', 'false');
+  rawDialogInputEl.setAttribute('aria-describedby', 'raw-dialog-hint');
+}
+
+// TODO(baseline/overlay): Remove canTransitionDisplay(), supportsTopLayerExit(), and closeTopLayer() exit fallback.
+let cachedDisplayTransitionSupport;
+function canTransitionDisplay() {
+  if (cachedDisplayTransitionSupport !== undefined) return cachedDisplayTransitionSupport;
+  if (!window.CSS?.supports?.('transition-behavior', 'allow-discrete') || !document.body) {
+    return false;
+  }
+  const probe = document.createElement('div');
+  probe.style.cssText = 'transition: display 1s allow-discrete !important; display: block;';
+  document.body.appendChild(probe);
+  getComputedStyle(probe).display;
+  probe.style.display = 'none';
+  cachedDisplayTransitionSupport = getComputedStyle(probe).display === 'block';
+  probe.remove();
+  return cachedDisplayTransitionSupport;
+}
+
+function supportsTopLayerExit() {
+  return Boolean(window.CSS?.supports?.('overlay', 'auto') && canTransitionDisplay());
+}
+
+async function closeTopLayer(dialog) {
+  if (!dialog.open) return;
+  if (!supportsTopLayerExit()) {
+    if (dialog.hasAttribute('data-closing')) return;
+    dialog.setAttribute('data-closing', '');
+    const animations = typeof dialog.getAnimations === 'function'
+      ? dialog.getAnimations({ subtree: true })
+      : [];
+    if (animations.length > 0) {
+      await Promise.race([
+        Promise.allSettled(animations.map((a) => a.finished)),
+        new Promise((r) => setTimeout(r, 400)),
+      ]);
+    }
+    if (!dialog.hasAttribute('data-closing')) return;
+    dialog.removeAttribute('data-closing');
+  }
+  dialog.close();
 }
 
 function openRawDialog() {
   clearRawDialogError();
+  rawDialogEl.removeAttribute('data-closing');
   rawDialogInputEl.value = serializeHttpHeaders(state.entries, state.statusLine);
   rawDialogEl.showModal();
-  rawDialogInputEl.focus();
 }
 
-// Header switcher popover
+// TODO(baseline/anchor-positioning): Remove positionPopoverFallback() and toggle/resize positioning listeners.
+function positionPopoverFallback(popover, trigger, { alignEnd = false, offset = 8 } = {}) {
+  if (supportsPositionArea || !popover || !trigger) return;
+  const tRect = trigger.getBoundingClientRect();
+  const pRect = popover.getBoundingClientRect();
+  const pad = 12;
+  const maxTop = window.innerHeight - pRect.height - pad;
+  let top = tRect.bottom + offset;
+  if (top > maxTop && tRect.top - offset - pRect.height >= pad) {
+    top = tRect.top - offset - pRect.height;
+  } else {
+    top = Math.max(pad, Math.min(top, maxTop));
+  }
+  let left = alignEnd ? tRect.right - pRect.width : tRect.left;
+  left = Math.max(pad, Math.min(left, window.innerWidth - pRect.width - pad));
+  popover.style.top = `${Math.round(top)}px`;
+  popover.style.left = `${Math.round(left)}px`;
+  popover.style.right = 'auto';
+}
+
+if (!supportsPositionArea) {
+  headerSwitcherEl?.addEventListener('toggle', (e) => {
+    if (e.newState === 'open') {
+      requestAnimationFrame(() => positionPopoverFallback(headerSwitcherEl, headerSwitcherBtnEl, { alignEnd: false, offset: 6 }));
+    }
+  });
+  colorKeyEl?.addEventListener('toggle', (e) => {
+    if (e.newState === 'open') {
+      requestAnimationFrame(() => positionPopoverFallback(colorKeyEl, keyBtnEl, { alignEnd: true, offset: 8 }));
+    }
+  });
+  window.addEventListener('resize', () => {
+    if (headerSwitcherEl?.matches(':popover-open')) {
+      positionPopoverFallback(headerSwitcherEl, headerSwitcherBtnEl, { alignEnd: false, offset: 6 });
+    }
+    if (colorKeyEl?.matches(':popover-open')) {
+      positionPopoverFallback(colorKeyEl, keyBtnEl, { alignEnd: true, offset: 8 });
+    }
+  });
+}
+
+// Header switcher popup menu (MWG menu + focusgroup)
+let pointerOpeningSwitcher = false;
+
+headerSwitcherBtnEl?.addEventListener('pointerdown', () => {
+  pointerOpeningSwitcher = true;
+});
+
+headerSwitcherBtnEl?.addEventListener('keydown', (e) => {
+  if (e.key !== 'ArrowDown') return;
+  e.preventDefault();
+  pointerOpeningSwitcher = false;
+  if (headerSwitcherEl.matches(':popover-open')) {
+    const first = headerSwitcherMenuEl?.querySelector('button:not(:disabled)');
+    first?.focus();
+  } else {
+    headerSwitcherBtnEl.click();
+  }
+});
+
+headerSwitcherEl.addEventListener('toggle', (e) => {
+  const isOpen = e.newState === 'open';
+  headerSwitcherBtnEl?.setAttribute('aria-expanded', String(isOpen));
+  if (isOpen) {
+    if (!pointerOpeningSwitcher) {
+      const targetItem =
+        headerSwitcherMenuEl?.querySelector('button[aria-current="true"]:not(:disabled)') ||
+        headerSwitcherMenuEl?.querySelector('button:not(:disabled)');
+      targetItem?.focus();
+    }
+    pointerOpeningSwitcher = false;
+  }
+});
+
+headerSwitcherEl.addEventListener('keydown', (e) => {
+  if (e.key === 'Tab') {
+    if (typeof headerSwitcherEl.hidePopover === 'function') {
+      try { headerSwitcherEl.hidePopover(); } catch {}
+    }
+  }
+});
+
+// TODO(baseline/focusgroup): Remove manual menu ARIA roles and arrow-key fallback.
+if (!supportsFocusGroup && headerSwitcherMenuEl) {
+  headerSwitcherMenuEl.setAttribute('role', 'menu');
+  headerSwitcherMenuEl.querySelectorAll('button:not([role])').forEach((item) => {
+    item.setAttribute('role', 'menuitem');
+  });
+  headerSwitcherMenuEl.addEventListener('keydown', (event) => {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    const items = Array.from(headerSwitcherMenuEl.querySelectorAll('button'))
+      .filter((item) => !item.disabled && item.getAttribute('aria-disabled') !== 'true');
+    const current = items.indexOf(document.activeElement);
+    if (current < 0 || items.length === 0) return;
+    const next = event.key === 'Home'
+      ? 0
+      : event.key === 'End'
+        ? items.length - 1
+        : (current + (event.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    items[next].focus({ preventScroll: true });
+  }, true);
+}
+
 headerSwitcherEl.addEventListener('click', (e) => {
   const btn = e.target.closest('button');
   if (!btn) return;
@@ -1378,11 +1572,26 @@ headerSwitcherEl.addEventListener('click', (e) => {
 // Top-bar Paste block / Edit raw button
 rawBtnEl.addEventListener('click', openRawDialog);
 
-// Raw dialog wiring (MWG light-dismiss-a-dialog)
-rawDialogCloseEl.addEventListener('click', () => rawDialogEl.close());
-rawDialogCancelEl.addEventListener('click', () => rawDialogEl.close());
+// Raw dialog wiring (MWG dialog, light-dismiss-a-dialog, animate-to-from-top-layer)
+rawDialogCloseEl.addEventListener('click', () => closeTopLayer(rawDialogEl));
+rawDialogCancelEl.addEventListener('click', () => closeTopLayer(rawDialogEl));
+rawDialogEl.addEventListener('cancel', (event) => {
+  if (!supportsTopLayerExit()) {
+    event.preventDefault();
+    closeTopLayer(rawDialogEl);
+  }
+});
+rawDialogEl.addEventListener('close', () => {
+  rawDialogEl.returnValue = '';
+});
 rawDialogInputEl.addEventListener('input', () => {
   if (rawDialogInputEl.value.trim()) clearRawDialogError();
+});
+rawDialogInputEl.addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+    e.preventDefault();
+    rawDialogFormEl.requestSubmit();
+  }
 });
 rawDialogSampleEl.addEventListener('click', () => {
   clearRawDialogError();
@@ -1397,7 +1606,7 @@ rawDialogFormEl.addEventListener('submit', (e) => {
       rawDialogErrorEl.textContent = 'Paste at least one HTTP header line before inspecting.';
       rawDialogErrorEl.hidden = false;
       rawDialogInputEl.setAttribute('aria-invalid', 'true');
-      rawDialogInputEl.setAttribute('aria-describedby', 'raw-dialog-error');
+      rawDialogInputEl.setAttribute('aria-describedby', 'raw-dialog-error raw-dialog-hint');
     }
     rawDialogInputEl.focus();
     return;
@@ -1407,57 +1616,74 @@ rawDialogFormEl.addEventListener('submit', (e) => {
   announce(`Parsed ${state.entries.length} HTTP header${state.entries.length === 1 ? '' : 's'}.`);
 });
 
-// TODO(baseline/dialog-closedby): Remove manual backdrop click fallback once closedby="any" is Baseline Widely Available.
+// TODO(baseline/dialog-closedby): Remove pointerdown/pointerup backdrop light-dismiss fallback.
 if (!('closedBy' in HTMLDialogElement.prototype)) {
-  rawDialogEl.addEventListener('click', (event) => {
-    if (event.target !== rawDialogEl) return;
-    const rect = rawDialogEl.getBoundingClientRect();
-    const inside = (
-      rect.top <= event.clientY && event.clientY <= rect.top + rect.height &&
-      rect.left <= event.clientX && event.clientX <= rect.left + rect.width
+  const isOutsideDialog = (event, dialog) => {
+    const rect = dialog.getBoundingClientRect();
+    return (
+      event.clientX < rect.left ||
+      event.clientX > rect.right ||
+      event.clientY < rect.top ||
+      event.clientY > rect.bottom
     );
-    if (!inside) rawDialogEl.close();
+  };
+  let pressedOutside = false;
+  rawDialogEl.addEventListener('pointerdown', (event) => {
+    pressedOutside = isOutsideDialog(event, rawDialogEl);
+  });
+  rawDialogEl.addEventListener('pointerup', (event) => {
+    if (pressedOutside && isOutsideDialog(event, rawDialogEl)) {
+      closeTopLayer(rawDialogEl);
+    }
+    pressedOutside = false;
   });
 }
 
-// Group tabs, WAI-ARIA roving tabindex, exit button, and in-group pager
-function selectGroupTab(groupId, { focusTab = false } = {}) {
+// Group tabs, focusgroup/roving tabindex, exit button, and in-group pager
+function selectGroupTab(groupId, { focusTab = false, historyMode = 'push' } = {}) {
   const entries = getEntriesInGroup(groupId);
   if (entries.length === 0) return;
   state.activeGroup = groupId;
   state.activeEntryId = entries[0].id;
-  renderActive({ syncUrl: true, historyMode: 'push' });
+  renderActive({ syncUrl: true, historyMode });
   const groupMeta = HEADER_GROUPS.find((g) => g.id === groupId);
   const groupLabel = groupMeta ? groupMeta.label : groupId;
   announce(`Switched to ${groupLabel} group (${entries.length} header${entries.length === 1 ? '' : 's'}). Showing ${entries[0].canonicalName}.`);
-  if (focusTab) {
-    const tabEl = document.getElementById(`group-tab-${groupId}`);
-    if (tabEl) tabEl.focus();
-  }
+  const tabEl = document.getElementById(`group-tab-${groupId}`);
+  if (focusTab && tabEl) tabEl.focus();
 }
 
 groupTabsEl.addEventListener('click', (e) => {
   const tab = e.target.closest('.group-tab[data-group]');
   if (!tab) return;
-  selectGroupTab(tab.dataset.group, { focusTab: false });
+  selectGroupTab(tab.dataset.group, { focusTab: false, historyMode: 'push' });
 });
 
-groupTabsEl.addEventListener('keydown', (e) => {
-  const tabs = Array.from(groupTabsEl.querySelectorAll('.group-tab[data-group]'));
-  if (tabs.length === 0) return;
-  const currentIdx = tabs.indexOf(e.target.closest('.group-tab[data-group]'));
-  if (currentIdx === -1) return;
+if (supportsFocusGroup) {
+  groupTabsEl.addEventListener('focusin', (e) => {
+    const tab = e.target.closest('.group-tab[data-group]');
+    if (!tab || tab.dataset.group === state.activeGroup) return;
+    selectGroupTab(tab.dataset.group, { focusTab: false, historyMode: 'replace' });
+  });
+} else {
+  // TODO(baseline/focusgroup): Remove manual ArrowLeft/ArrowRight/Home/End roving tabindex handler.
+  groupTabsEl.addEventListener('keydown', (e) => {
+    const tabs = Array.from(groupTabsEl.querySelectorAll('.group-tab[data-group]'));
+    if (tabs.length === 0) return;
+    const currentIdx = tabs.indexOf(e.target.closest('.group-tab[data-group]'));
+    if (currentIdx === -1) return;
 
-  let nextIdx = -1;
-  if (e.key === 'ArrowRight') nextIdx = (currentIdx + 1) % tabs.length;
-  else if (e.key === 'ArrowLeft') nextIdx = (currentIdx - 1 + tabs.length) % tabs.length;
-  else if (e.key === 'Home') nextIdx = 0;
-  else if (e.key === 'End') nextIdx = tabs.length - 1;
-  else return;
+    let nextIdx = -1;
+    if (e.key === 'ArrowRight') nextIdx = (currentIdx + 1) % tabs.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (currentIdx - 1 + tabs.length) % tabs.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = tabs.length - 1;
+    else return;
 
-  e.preventDefault();
-  selectGroupTab(tabs[nextIdx].dataset.group, { focusTab: true });
-});
+    e.preventDefault();
+    selectGroupTab(tabs[nextIdx].dataset.group, { focusTab: true, historyMode: 'replace' });
+  });
+}
 
 multiExitBtnEl?.addEventListener('click', () => {
   const active = getActiveEntry();

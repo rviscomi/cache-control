@@ -33,7 +33,7 @@
   <div class="page">
     <header class="topbar">
       <h1 class="brand">
-        <button type="button" id="header-switcher-btn" class="brand-switcher-btn" popovertarget="header-switcher">
+        <button type="button" id="header-switcher-btn" class="brand-switcher-btn" popovertarget="header-switcher" aria-haspopup="menu" aria-expanded="false">
           <span class="brand-label"><span id="brand-name">Cache-Control</span><span class="brand-colon" aria-hidden="true">:</span></span><span class="visually-hidden">, switch HTTP header</span>
           <svg class="btn-icon brand-switcher-caret" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M4.5 6.25 8 9.75l3.5-3.5"/>
@@ -77,8 +77,8 @@
       </div>
     </header>
 
-    <aside id="header-switcher" popover="auto" class="header-switcher" aria-label="Choose HTTP header">
-      <div class="switcher-section">
+    <div id="header-switcher" popover="auto" class="header-switcher">
+      <div focusgroup="menu nomemory" class="switcher-menu" aria-labelledby="header-switcher-btn">
         <button type="button" class="switcher-item" data-switch-header="cache-control">
           <span class="switcher-name">Cache-Control</span>
           <span class="switcher-desc">RFC 9111 caching</span>
@@ -95,9 +95,7 @@
           <span class="switcher-name">Strict-Transport-Security</span>
           <span class="switcher-desc">HSTS policy</span>
         </button>
-      </div>
-      <hr class="key-rule" aria-hidden="true">
-      <div class="switcher-section">
+        <hr class="key-rule" aria-hidden="true">
         <button type="button" class="switcher-item" data-switch-action="multi-sample">
           <span class="switcher-name">Multi-header response</span>
           <span class="switcher-desc">Caching + Cookies + CORS</span>
@@ -108,9 +106,10 @@
         </button>
       </div>
       <p class="switcher-hint">Also supports CORS, Vary, Age, ETag, Cookie, and other response headers.</p>
-    </aside>
+    </div>
 
-    <aside id="color-key" popover="auto" class="color-key" aria-label="Color and symbol key">
+    <div id="color-key" popover="auto" class="color-key">
+      <h2 class="visually-hidden">Color and symbol key</h2>
       <dl class="key-list" id="key-roles-list">
         <div class="key-row" data-role="scope">
           <dt><span class="key-dot" aria-hidden="true"></span>Scope</dt>
@@ -144,16 +143,16 @@
           <dd>Invalid or unknown directive</dd>
         </div>
       </dl>
-    </aside>
+    </div>
 
     <main id="main" class="stage">
-      <section class="multi-bar" id="multi-bar" aria-label="Multi-header response navigation" hidden>
+      <section class="multi-bar" id="multi-bar" hidden>
         <div class="multi-bar-head">
-          <div class="group-tabs" id="group-tabs" role="tablist" aria-label="Header groups"></div>
+          <div class="group-tabs" id="group-tabs" role="tablist" focusgroup="tablist nomemory" aria-label="Header groups"></div>
           <button type="button" id="multi-exit-btn" class="multi-exit-btn" aria-label="Exit multi-header response">Exit</button>
         </div>
         <div class="interplay-banner" id="interplay-banner" hidden></div>
-        <nav class="header-pager" id="header-pager" aria-label="Header navigation within group" hidden>
+        <nav class="header-pager" id="header-pager" aria-label="Headers in group" hidden>
           <button type="button" id="pager-prev" class="pager-arrow" aria-label="Previous header">←</button>
           <span class="pager-current" id="pager-current"></span>
           <span class="pager-count" id="pager-count"></span>
@@ -283,18 +282,22 @@
   <dialog id="raw-dialog" class="raw-dialog" closedby="any" aria-labelledby="raw-dialog-title">
     <form method="dialog" class="raw-dialog-form" id="raw-dialog-form">
       <div class="raw-dialog-head">
-        <h2 id="raw-dialog-title" class="raw-dialog-title">Paste HTTP response headers</h2>
+        <h1 id="raw-dialog-title" class="raw-dialog-title">Paste HTTP response headers</h1>
         <button type="button" id="raw-dialog-close" class="raw-dialog-close" aria-label="Close">×</button>
       </div>
-      <p class="raw-dialog-hint">Paste output from <code>curl -I</code> or DevTools. Related headers are grouped automatically to surface cross-header interplay.</p>
+      <p id="raw-dialog-hint" class="raw-dialog-hint">Paste output from <code>curl -I</code> or DevTools. Related headers are grouped automatically to surface cross-header interplay.</p>
+      <label for="raw-dialog-input" class="visually-hidden">HTTP response headers</label>
       <textarea
         id="raw-dialog-input"
         class="raw-dialog-textarea"
         rows="10"
+        autofocus
         spellcheck="false"
+        aria-invalid="false"
+        aria-describedby="raw-dialog-hint"
         placeholder="HTTP/2 200&#10;cache-control: public, max-age=3600&#10;age: 3500&#10;set-cookie: __Host-sid=a1b2c3d4; Path=/; Secure; HttpOnly; SameSite=Lax"
       ></textarea>
-      <p id="raw-dialog-error" class="raw-dialog-error" role="alert" hidden></p>
+      <p id="raw-dialog-error" class="raw-dialog-error" hidden></p>
       <div class="raw-dialog-actions">
         <button type="button" id="raw-dialog-sample" class="preset-btn">Load example</button>
         <div class="raw-dialog-right">
