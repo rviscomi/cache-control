@@ -656,6 +656,7 @@ describe('getUseCase', () => {
       const text = getUseCase(parseHeader(header).tokens);
       assert.match(text, /sensitive data/i);
       assert.match(text, /bfcache/i);
+      assert.match(text, /no-cache or max-age=0/i);
     }
   });
 

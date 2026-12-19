@@ -31,7 +31,7 @@ export const HEADER_DEFAULTS = Object.freeze({
   "cache-control": DEFAULT_HEADER,
   "set-cookie": DEFAULT_SET_COOKIE,
   "cookie": DEFAULT_SET_COOKIE,
-  "content-security-policy": "default-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'",
+  "content-security-policy": "default-src 'self'; script-src 'self' 'report-sample'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'",
   "strict-transport-security": "max-age=63072000; includeSubDomains; preload",
 });
 

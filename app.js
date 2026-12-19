@@ -1177,7 +1177,7 @@
     }
 
     if (effectiveNoStore) {
-      return 'Best for sensitive data (PII, auth, checkout). Avoid on regular HTML pages, as it can disable back/forward cache (bfcache).';
+      return 'Best for sensitive data (PII, auth, checkout). Avoid on regular HTML pages, as it can disable back/forward cache (bfcache); use no-cache or max-age=0 when you just need fresh content.';
     }
 
     if (hasBareNoCache) {

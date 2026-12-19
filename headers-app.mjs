@@ -62,19 +62,19 @@ const CACHE_CONTROL_PRESETS = [
 ];
 
 const CSP_PRESETS = [
-  { label: 'Strict self', value: "default-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'" },
-  { label: 'Nonce scripts', value: "default-src 'self'; script-src 'nonce-r4nd0m' 'strict-dynamic'; base-uri 'none'; object-src 'none'" },
+  { label: 'Strict self', value: "default-src 'self'; script-src 'self' 'report-sample'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'" },
+  { label: 'Nonce scripts', value: "script-src 'nonce-r4nd0m' 'strict-dynamic' 'report-sample'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; report-to main-endpoint" },
   { label: 'Upgrade HTTPS', value: "default-src 'self' https:; upgrade-insecure-requests; frame-ancestors 'self'" },
   { label: 'Unsafe legacy', value: "default-src *; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'" },
 ];
 
 const CSP_BANK = [
-  "default-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'",
-  "default-src 'self'; script-src 'nonce-r4nd0m' 'strict-dynamic'; base-uri 'none'; object-src 'none'",
+  "default-src 'self'; script-src 'self' 'report-sample'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'",
+  "script-src 'nonce-r4nd0m' 'strict-dynamic' 'report-sample'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; report-to main-endpoint",
   "default-src 'self' https:; img-src 'self' data: https:; upgrade-insecure-requests",
   "default-src *; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'",
-  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'",
-  "default-src 'self'; frame-ancestors https://partner.example; report-to csp-endpoint",
+  "default-src 'none'; script-src 'self' 'report-sample'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+  "default-src 'self'; frame-ancestors 'self' https://partner.example; report-to csp-endpoint",
 ];
 
 const HSTS_PRESETS = [
@@ -96,7 +96,7 @@ const HSTS_BANK = [
 const HEADER_DEFAULTS = {
   'cache-control': CC.DEFAULT_HEADER,
   'set-cookie': DEFAULT_SET_COOKIE,
-  'content-security-policy': "default-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'",
+  'content-security-policy': "default-src 'self'; script-src 'self' 'report-sample'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'",
   'strict-transport-security': 'max-age=63072000; includeSubDomains; preload',
 };
 
