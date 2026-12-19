@@ -22,6 +22,7 @@ import {
 } from './lib/set-cookie.mjs';
 import { GENERIC_ROLES, analyzeCompanionHeader } from './lib/companions.mjs';
 import { CSP_ROLES, analyzeCspHeader } from './lib/csp.mjs';
+import { HSTS_ROLES, analyzeHstsHeader } from './lib/hsts.mjs';
 import { analyzeResponseInterplay } from './lib/interplay.mjs';
 import { redactHeaderEntries } from './lib/redact.mjs';
 
@@ -411,6 +412,19 @@ function analyzeEntry(entry) {
     return {
       family: 'csp',
       roles: CSP_ROLES,
+      segments: res.segments,
+      tokens: res.tokens,
+      synthesis: res.synthesis,
+      timeline: null,
+      cookieMatrix: null,
+    };
+  }
+
+  if (lower === 'strict-transport-security') {
+    const res = analyzeHstsHeader(entry.value);
+    return {
+      family: 'hsts',
+      roles: HSTS_ROLES,
       segments: res.segments,
       tokens: res.tokens,
       synthesis: res.synthesis,
