@@ -197,12 +197,15 @@
   function formatDuration(seconds) {
     if (seconds === 0) return secondUnitFmt.format(0);
     const balanced = balanceSeconds(seconds);
+    const parts = Object.entries(balanced)
+      .map(([unit, val]) => `${numberFmt.format(val)} ${val === 1 ? unit.slice(0, -1) : unit}`);
+    if (parts.length > 1) {
+      return listFmt.format(parts);
+    }
     if (longDurationFmt) {
       return longDurationFmt.format(balanced);
     }
-    return Object.entries(balanced)
-      .map(([unit, val]) => `${numberFmt.format(val)} ${val === 1 ? unit.slice(0, -1) : unit}`)
-      .join(', ');
+    return parts[0] || secondUnitFmt.format(0);
   }
 
   function formatShortDuration(seconds) {
@@ -229,6 +232,20 @@
       return MAX_DELTA_SECONDS;
     }
     return parsed;
+  }
+
+  function isClampedDeltaSeconds(rawValue) {
+    if (rawValue === null || rawValue === undefined || !/^\d+$/.test(rawValue)) return false;
+    const parsed = Number.parseInt(rawValue, 10);
+    return !Number.isSafeInteger(parsed) || parsed > MAX_DELTA_SECONDS;
+  }
+
+  function isTrailingQuoteEscaped(str) {
+    let backslashes = 0;
+    for (let idx = str.length - 2; idx >= 0 && str[idx] === '\\'; idx--) {
+      backslashes++;
+    }
+    return backslashes % 2 === 1;
   }
 
   const KNOWN_DIRECTIVES = [
@@ -301,7 +318,7 @@
 
       case 'private':
         if (hasValueArg) {
-          if (!rawValue) {
+          if (!rawValue.trim()) {
             return {
               role: 'unknown',
               diagnostic: 'error',
@@ -420,7 +437,7 @@
 
       case 'no-cache':
         if (hasValueArg) {
-          if (!rawValue) {
+          if (!rawValue.trim()) {
             return {
               role: 'unknown',
               diagnostic: 'error',
@@ -570,19 +587,39 @@
       const tokenText = rest.slice(tokStart, tokEnd);
       if (tokenText.length > 0) {
         const eqIdx = tokenText.indexOf('=');
-        const name = (eqIdx === -1 ? tokenText : tokenText.slice(0, eqIdx)).trim();
-        let val = eqIdx === -1 ? null : tokenText.slice(eqIdx + 1).trim();
-        if (val && val.startsWith('"') && val.endsWith('"') && val.length >= 2) {
-          val = val.slice(1, -1);
+        const rawName = eqIdx === -1 ? tokenText : tokenText.slice(0, eqIdx);
+        const rawAfterEq = eqIdx === -1 ? null : tokenText.slice(eqIdx + 1);
+        const hasEqWhitespace = eqIdx !== -1 && (/\s$/.test(rawName) || /^\s/.test(rawAfterEq));
+        const name = rawName.trim();
+        let val = rawAfterEq === null ? null : rawAfterEq.trim();
+        let hasUnclosedQuote = false;
+        if (val && val.startsWith('"')) {
+          if (val.endsWith('"') && val.length >= 2 && !isTrailingQuoteEscaped(val)) {
+            val = val.slice(1, -1).replace(/\\(.)/g, '$1');
+          } else {
+            hasUnclosedQuote = true;
+          }
         }
 
-        const info = explainDirective(name, val);
+        const lowerName = name.toLowerCase();
+        const info = hasUnclosedQuote
+          ? {
+            role: 'unknown',
+            diagnostic: 'error',
+            title: `Invalid ${lowerName}`,
+            body: 'Quoted directive value is missing a closing quote (").',
+          }
+          : explainDirective(name, val);
+        const isDeltaDirective = lowerName === 'max-age' || lowerName === 's-maxage'
+          || lowerName === 'stale-while-revalidate' || lowerName === 'stale-if-error';
         const tokenObj = {
           index: tokenIndex++,
           raw: tokenText,
-          name: name.toLowerCase(),
+          name: lowerName,
           value: val,
           secs: parseDeltaSeconds(val),
+          clamped: !hasUnclosedQuote && isDeltaDirective && isClampedDeltaSeconds(val),
+          hasEqWhitespace,
           ...info,
         };
         tokens.push(tokenObj);
@@ -638,22 +675,54 @@
       const prevList = seenByName.get(t.name);
       const isFieldQualifiable = t.name === 'private' || t.name === 'no-cache';
 
-      if (isFieldQualifiable && t.value && prevList.every((p) => Boolean(p.value))) {
-        // RFC 9111 allows multiple field-qualified private/no-cache directives for different fields
-        const isSameField = prevList.some((p) => p.value.toLowerCase() === t.value.toLowerCase());
-        if (isSameField) {
-          duplicateIndices.add(t.index);
-          if (!identicalDuplicates.includes(t.name) && !conflictingDuplicates.includes(t.name)) {
-            identicalDuplicates.push(t.name);
+      if (isFieldQualifiable) {
+        const prevHasBare = prevList.some((p) => !p.value);
+        if (!t.value && !prevHasBare) {
+          // Bare private/no-cache is strictly broader than field-qualified forms (RFC 9111 §5.2.2.4 / §5.2.2.7)
+          for (const prev of prevList) {
+            duplicateIndices.add(prev.index);
           }
+          map.set(t.name, t);
+          const idx = identicalDuplicates.indexOf(t.name);
+          if (idx !== -1) identicalDuplicates.splice(idx, 1);
+          if (!conflictingDuplicates.includes(t.name)) {
+            conflictingDuplicates.push(t.name);
+          }
+          prevList.push(t);
+          continue;
         }
-        prevList.push(t);
-        continue;
+        if (t.value && prevHasBare) {
+          duplicateIndices.add(t.index);
+          const idx = identicalDuplicates.indexOf(t.name);
+          if (idx !== -1) identicalDuplicates.splice(idx, 1);
+          if (!conflictingDuplicates.includes(t.name)) {
+            conflictingDuplicates.push(t.name);
+          }
+          prevList.push(t);
+          continue;
+        }
+        if (t.value && !prevHasBare) {
+          // RFC 9111 allows multiple field-qualified private/no-cache directives for different fields
+          const isSameField = prevList.some((p) => p.value.toLowerCase() === t.value.toLowerCase());
+          if (isSameField) {
+            duplicateIndices.add(t.index);
+            if (!identicalDuplicates.includes(t.name) && !conflictingDuplicates.includes(t.name)) {
+              identicalDuplicates.push(t.name);
+            }
+          }
+          prevList.push(t);
+          continue;
+        }
       }
 
       duplicateIndices.add(t.index);
-      const first = prevList[0];
-      const sameValue = (t.value ?? '').toLowerCase() === (first.value ?? '').toLowerCase();
+      const first = isFieldQualifiable ? (prevList.find((p) => !p.value) || prevList[0]) : prevList[0];
+      const bothValidSecs =
+        typeof t.secs === 'number' && !Number.isNaN(t.secs) &&
+        typeof first.secs === 'number' && !Number.isNaN(first.secs);
+      const sameValue = bothValidSecs
+        ? t.secs === first.secs
+        : (t.value ?? '').toLowerCase() === (first.value ?? '').toLowerCase();
       if (sameValue) {
         if (!identicalDuplicates.includes(t.name) && !conflictingDuplicates.includes(t.name)) {
           identicalDuplicates.push(t.name);
@@ -803,16 +872,26 @@
       const effectiveSMaxAge = hasBarePrivate ? null : sMaxAge;
       const hasExplicitTtl = maxAge !== null || effectiveSMaxAge !== null;
       const hasPositiveFreshness = (maxAge !== null && maxAge > 0) || (effectiveSMaxAge !== null && effectiveSMaxAge > 0);
+      const hasBrowserPositiveFreshness = maxAge !== null && maxAge > 0;
 
-      if (has('immutable') && !hasPositiveFreshness) {
-        const zeroTtls = [];
-        if (maxAge === 0) zeroTtls.push('max-age=0');
-        if (effectiveSMaxAge === 0) zeroTtls.push('s-maxage=0');
-        if (zeroTtls.length > 0) {
-          notes.push(`Note: immutable only applies while a response is fresh, so it has no effect with ${listFmt.format(zeroTtls)}.`);
-        } else {
-          notes.push('Note: immutable only applies while a response is fresh; pair it with a positive max-age or s-maxage.');
+      if (has('immutable') && !hasBrowserPositiveFreshness) {
+        if (maxAge === 0) {
+          notes.push('Note: immutable is a browser reload optimization and has no effect with max-age=0.');
+        } else if (effectiveSMaxAge !== null && effectiveSMaxAge > 0) {
+          notes.push('Note: immutable is a browser reload optimization; pair it with a positive max-age (s-maxage only targets shared caches).');
+        } else if (!hasPositiveFreshness) {
+          const zeroTtls = [];
+          if (effectiveSMaxAge === 0) zeroTtls.push('s-maxage=0');
+          if (zeroTtls.length > 0) {
+            notes.push(`Note: immutable only applies while a response is fresh, so it has no effect with ${listFmt.format(zeroTtls)}.`);
+          } else {
+            notes.push('Note: immutable only applies while a response is fresh; pair it with a positive max-age or s-maxage.');
+          }
         }
+      }
+
+      if (effectiveSMaxAge !== null && has('proxy-revalidate')) {
+        notes.push('Note: s-maxage already implies proxy-revalidate for shared caches, making proxy-revalidate redundant.');
       }
 
       if (!hasExplicitTtl) {
@@ -826,6 +905,21 @@
           notes.push(`Note: ${listFmt.format(needsTtl)} ${verb} effect once a response becomes stale; pair with max-age or s-maxage instead of relying on heuristic freshness.`);
         }
       }
+    }
+    const clampedNames = [];
+    const eqWsNames = [];
+    for (const t of tokens) {
+      if (t.diagnostic === 'error') continue;
+      if (t.clamped && !clampedNames.includes(t.name)) clampedNames.push(t.name);
+      if (t.hasEqWhitespace && !eqWsNames.includes(t.name)) eqWsNames.push(t.name);
+    }
+    if (clampedNames.length > 0) {
+      const verb = clampedNames.length === 1 ? 'was' : 'were';
+      notes.push(`Note: ${listFmt.format(clampedNames)} exceeded the maximum displayable duration and ${verb} clamped to ${formatDuration(MAX_DELTA_SECONDS)}.`);
+    }
+    if (eqWsNames.length > 0) {
+      const pronoun = eqWsNames.length === 1 ? 'it' : 'them';
+      notes.push(`Note: whitespace around "=" in ${listFmt.format(eqWsNames)} violates RFC 9111 syntax; some caches may ignore ${pronoun}.`);
     }
     if (conflictingDuplicates.length > 0) {
       const verb = conflictingDuplicates.length === 1 ? 'appears' : 'appear';
@@ -873,7 +967,7 @@
 
     if (isNoCache) {
       const where = isPrivate ? 'only in the user\u2019s browser' : 'by browsers and CDNs';
-      const sieClause = sie !== null && sie > 0 ? `, with a ${formatDuration(sie)} fallback if the origin errors` : '';
+      const sieClause = sie !== null && sie > 0 ? `, with a fallback of up to ${formatDuration(sie)} if the origin errors` : '';
       const extra = has('no-transform') ? ' Intermediaries cannot modify the payload.' : '';
       const base = `Stored ${where}, but revalidated with the origin server on every request before reuse${sieClause}.${extra}`;
       return {
@@ -952,27 +1046,57 @@
       isAuxiliaryFallback = true;
     }
 
-    const hasPositiveTtl = (maxAge !== null && maxAge > 0) || (sMaxAge !== null && sMaxAge > 0);
-    const clauses = [];
-    if (isImmutable && hasPositiveTtl) {
-      clauses.push('never revalidated on reload');
+    const effectiveSMaxAge = isPrivate ? null : sMaxAge;
+    const hasExplicitTtl = maxAge !== null || effectiveSMaxAge !== null;
+    const hasPositiveTtl = (maxAge !== null && maxAge > 0) || (effectiveSMaxAge !== null && effectiveSMaxAge > 0);
+    const hasBrowserPositiveTtl = maxAge !== null && maxAge > 0;
+    const strictRevalName = isMustReval ? 'must-revalidate' : (isProxyReval && !isPrivate ? 'proxy-revalidate' : '');
+    const strictCaveat = strictRevalName
+      ? ` (though strict caches may refuse stale due to ${strictRevalName})`
+      : '';
+    const hasSwr = swr !== null && swr > 0;
+    const hasSie = sie !== null && sie > 0;
+
+    if (isAuxiliaryFallback) {
+      if (hasSwr && hasSie) {
+        summary += `; once stale, serves stale for up to ${formatDuration(swr)} while revalidating${strictCaveat}, with a fallback of up to ${formatDuration(sie)} if the origin errors.`;
+      } else if (hasSwr) {
+        summary += `; once stale, serves stale for up to ${formatDuration(swr)} while revalidating${strictCaveat}.`;
+      } else if (hasSie) {
+        summary += `; once stale, serves stale with a fallback of up to ${formatDuration(sie)} if the origin errors${strictCaveat}.`;
+      } else {
+        summary += '.';
+      }
+      return { summary: wrapMustUnderstand(appendFieldExtras(summary)), note: notes.join(' ') };
     }
-    if (swr !== null && swr > 0) {
-      const swrClause = isMustReval
-        ? `then served stale for up to ${formatDuration(swr)} while revalidating (though strict caches may refuse stale due to must-revalidate)`
-        : `then served stale for up to ${formatDuration(swr)} while revalidating`;
-      clauses.push(swrClause);
+
+    const clauses = [];
+    if (isImmutable && hasBrowserPositiveTtl) {
+      clauses.push('never revalidated on reload while fresh');
+    }
+    let emittedStrictCaveat = false;
+    if (hasSwr) {
+      const prefix = hasExplicitTtl ? 'then served stale' : 'once stale, served stale';
+      clauses.push(`${prefix} for up to ${formatDuration(swr)} while revalidating${strictCaveat}`);
+      emittedStrictCaveat = Boolean(strictCaveat);
     } else if (hasPositiveTtl) {
+      const when = isImmutable && hasBrowserPositiveTtl ? 'once expired' : 'on the next request';
+      const hasSharedOnlyTtl = maxAge === null && effectiveSMaxAge !== null && effectiveSMaxAge > 0;
+      const impliesCdnStrict = effectiveSMaxAge !== null && effectiveSMaxAge > 0;
       if (isMustReval) {
         clauses.push('then strictly revalidated with the origin before reuse');
-      } else if (isProxyReval && !isPrivate) {
+      } else if (hasSharedOnlyTtl) {
+        clauses.push('then strictly revalidated with the origin before reuse');
+      } else if ((isProxyReval && !isPrivate) || impliesCdnStrict) {
         clauses.push('then revalidated with the origin (strictly by CDNs)');
       } else {
-        clauses.push('then revalidated with the origin on the next request');
+        clauses.push(`then revalidated with the origin ${when}`);
       }
     }
-    if (sie !== null && sie > 0) {
-      clauses.push(`with a ${formatDuration(sie)} fallback if the origin errors`);
+    if (hasSie) {
+      const sieCaveat = !emittedStrictCaveat ? strictCaveat : '';
+      const siePrefix = !hasExplicitTtl && !hasSwr ? 'once stale, ' : '';
+      clauses.push(`${siePrefix}with a fallback of up to ${formatDuration(sie)} if the origin errors${sieCaveat}`);
     }
 
     if (clauses.length > 0) {
@@ -1038,19 +1162,31 @@
       return 'Best for personalized or authenticated responses that must not be stored in shared CDNs.';
     }
 
-    if (sMaxAge !== null && sMaxAge > 0) {
-      if (maxAge !== null && sMaxAge > maxAge) {
-        return 'Best for CDN-cached HTML pages or API responses that stay fresh at the edge longer than in browsers.';
+    if (sMaxAge !== null) {
+      if (sMaxAge === 0 && maxAge !== null && maxAge > 0) {
+        return 'Best for responses cached in the browser while shared CDNs always revalidate with the origin.';
       }
-      if (maxAge === null) {
-        return 'Best for CDN-cached HTML or API responses controlled at the edge without a browser freshness window.';
+      if (sMaxAge > 0) {
+        if (maxAge !== null && sMaxAge > maxAge) {
+          return 'Best for CDN-cached HTML pages or API responses that stay fresh at the edge longer than in browsers.';
+        }
+        if (maxAge !== null && sMaxAge < maxAge) {
+          return 'Best for responses with a shorter CDN edge TTL than browser cache lifetime (for example, to refresh shared caches more frequently).';
+        }
+        if (maxAge === null) {
+          return 'Best for CDN-cached HTML or API responses controlled at the edge without a browser freshness window.';
+        }
       }
     }
 
     const hasPositiveTtl = (maxAge !== null && maxAge > 0) || (sMaxAge !== null && sMaxAge > 0);
 
     if (isImmutable && hasPositiveTtl) {
-      return 'Best for content-hashed static assets (JS, CSS, fonts, images) whose URLs change on every edit.';
+      const base = 'Best for content-hashed static assets (JS, CSS, fonts, images) whose URLs change on every edit.';
+      if (maxAge !== null && maxAge > 0 && maxAge < 86400) {
+        return `${base} With a short ${formatDuration(maxAge)} max-age, browsers only skip reload revalidation briefly; consider a longer TTL (up to 1 year) for versioned assets.`;
+      }
+      return base;
     }
 
     if (swr !== null && swr > 0 && hasPositiveTtl) {
@@ -1120,7 +1256,7 @@
     const maxAge = validSecs('max-age');
     const effectiveSMaxAge = hasBarePrivate ? null : validSecs('s-maxage');
     const hasExplicitTtl = maxAge !== null || effectiveSMaxAge !== null;
-    const hasPositiveFreshness = (maxAge !== null && maxAge > 0) || (effectiveSMaxAge !== null && effectiveSMaxAge > 0);
+    const hasBrowserPositiveFreshness = maxAge !== null && maxAge > 0;
     const missingNoStoreForMustUnderstand = has('must-understand') && !has('no-store');
     const staleOrRevalNeedsTtl = new Set([
       'stale-while-revalidate', 'stale-if-error', 'must-revalidate', 'proxy-revalidate',
@@ -1147,11 +1283,15 @@
         tok.diagnostic = 'superseded';
       } else if (hasBareNoCache && overriddenByNoCache.has(tok.name)) {
         tok.diagnostic = 'superseded';
+      } else if (!effectiveNoStore && !hasBareNoCache && effectiveSMaxAge !== null && tok.name === 'proxy-revalidate') {
+        tok.diagnostic = 'superseded';
       } else if (missingNoStoreForMustUnderstand && tok.name === 'must-understand') {
         tok.diagnostic = 'warning';
-      } else if (!effectiveNoStore && !hasBareNoCache && tok.name === 'immutable' && !hasPositiveFreshness) {
+      } else if (!effectiveNoStore && !hasBareNoCache && tok.name === 'immutable' && !hasBrowserPositiveFreshness) {
         tok.diagnostic = 'warning';
       } else if (!effectiveNoStore && !hasBareNoCache && !hasExplicitTtl && staleOrRevalNeedsTtl.has(tok.name)) {
+        tok.diagnostic = 'warning';
+      } else if (tok.clamped || tok.hasEqWhitespace) {
         tok.diagnostic = 'warning';
       }
     }
@@ -1192,22 +1332,22 @@
     // Build either 1 unified track or 2 parallel tracks (Browser vs CDN)
     const rawTracks = [];
     if (isPrivate) {
-      rawTracks.push({ scope: 'Browser', isShared: false, fresh: maxAge ?? 0, freshTok: map.get('max-age'), swr, sie });
-      rawTracks.push({ scope: 'CDN / shared cache', isShared: true, bypass: true, bypassTok: map.get('private') });
+      rawTracks.push({ scope: 'Browser', isShared: false, hasExplicitTtl: maxAge !== null, fresh: maxAge ?? 0, freshTok: map.get('max-age'), swr, sie });
+      rawTracks.push({ scope: 'CDN / shared cache', isShared: true, isCdnOnly: true, bypass: true, bypassTok: map.get('private') });
     } else if (sMaxAge !== null && maxAge !== null && (sMaxAge !== maxAge || !isMustReval)) {
       // Split tracks when Browser and CDN differ in TTL or when s-maxage implies proxy-revalidate on CDNs only
-      rawTracks.push({ scope: 'Browser', isShared: false, fresh: maxAge, freshTok: map.get('max-age'), swr, sie });
-      rawTracks.push({ scope: 'CDN / shared cache', isShared: true, fresh: sMaxAge, freshTok: map.get('s-maxage'), swr, sie, strictReval: true });
+      rawTracks.push({ scope: 'Browser', isShared: false, hasExplicitTtl: true, fresh: maxAge, freshTok: map.get('max-age'), swr, sie });
+      rawTracks.push({ scope: 'CDN / shared cache', isShared: true, isCdnOnly: true, hasExplicitTtl: true, fresh: sMaxAge, freshTok: map.get('s-maxage'), swr, sie, strictReval: true });
     } else if (sMaxAge !== null && maxAge !== null) {
-      rawTracks.push({ scope: 'Browser & CDN', isShared: true, fresh: maxAge, freshTok: map.get('max-age'), swr, sie });
+      rawTracks.push({ scope: 'Browser & CDN', isShared: true, hasExplicitTtl: true, fresh: maxAge, freshTok: map.get('max-age'), swr, sie });
     } else if (sMaxAge !== null) {
-      rawTracks.push({ scope: 'CDN / shared cache', isShared: true, fresh: sMaxAge, freshTok: map.get('s-maxage'), swr, sie, strictReval: true });
+      rawTracks.push({ scope: 'CDN / shared cache', isShared: true, isCdnOnly: true, hasExplicitTtl: true, fresh: sMaxAge, freshTok: map.get('s-maxage'), swr, sie, strictReval: true });
     } else if (isProxyReval && !isMustReval) {
       // proxy-revalidate applies only to shared caches, not browsers
-      rawTracks.push({ scope: 'Browser', isShared: false, fresh: maxAge ?? 0, freshTok: map.get('max-age'), swr, sie });
-      rawTracks.push({ scope: 'CDN / shared cache', isShared: true, fresh: maxAge ?? 0, freshTok: map.get('max-age'), swr, sie, strictReval: true });
+      rawTracks.push({ scope: 'Browser', isShared: false, hasExplicitTtl: maxAge !== null, fresh: maxAge ?? 0, freshTok: map.get('max-age'), swr, sie });
+      rawTracks.push({ scope: 'CDN / shared cache', isShared: true, isCdnOnly: true, hasExplicitTtl: maxAge !== null, fresh: maxAge ?? 0, freshTok: map.get('max-age'), swr, sie, strictReval: true });
     } else {
-      rawTracks.push({ scope: 'Browser & CDN', isShared: true, fresh: maxAge ?? 0, freshTok: map.get('max-age'), swr, sie });
+      rawTracks.push({ scope: 'Browser & CDN', isShared: true, hasExplicitTtl: maxAge !== null, fresh: maxAge ?? 0, freshTok: map.get('max-age'), swr, sie });
     }
 
     const swrTok = map.get('stale-while-revalidate');
@@ -1217,6 +1357,12 @@
     return rawTracks.map((track) => {
       const segs = [];
       let cursor = 0;
+      const tickAt = (pos) => {
+        if (!track.hasExplicitTtl) {
+          return pos === 0 ? 'after expiry' : `expiry +${formatShortDuration(pos)}`;
+        }
+        return pos === 0 ? '0' : `+${formatShortDuration(pos)}`;
+      };
 
       if (track.bypass) {
         segs.push({
@@ -1227,10 +1373,11 @@
           index: track.bypassTok ? track.bypassTok.index : null,
         });
       } else {
+        const showImmutable = isImmutable && !track.isCdnOnly;
         if (track.fresh > 0) {
           segs.push({
             kind: 'fresh',
-            label: isImmutable ? `Fresh · immutable · ${formatShortDuration(track.fresh)}` : `Fresh · ${formatShortDuration(track.fresh)}`,
+            label: showImmutable ? `Fresh · immutable · ${formatShortDuration(track.fresh)}` : `Fresh · ${formatShortDuration(track.fresh)}`,
             tick: '0',
             weight: logWeight(track.fresh),
             index: track.freshTok ? track.freshTok.index : null,
@@ -1240,12 +1387,18 @@
 
         if (track.swr > 0) {
           const overlapsSie = track.sie > 0 && track.sie <= track.swr;
+          let swrLabel;
+          if (overlapsSie && track.sie === track.swr) {
+            swrLabel = `Stale / error · +${formatShortDuration(track.swr)}`;
+          } else if (overlapsSie) {
+            swrLabel = `Stale · +${formatShortDuration(track.swr)} (error · +${formatShortDuration(track.sie)})`;
+          } else {
+            swrLabel = `Stale grace · +${formatShortDuration(track.swr)}`;
+          }
           segs.push({
             kind: 'stale',
-            label: overlapsSie
-              ? `Stale / error · +${formatShortDuration(track.swr)}`
-              : `Stale grace · +${formatShortDuration(track.swr)}`,
-            tick: cursor === 0 ? '0' : `+${formatShortDuration(cursor)}`,
+            label: swrLabel,
+            tick: tickAt(cursor),
             weight: logWeight(track.swr),
             index: swrTok ? swrTok.index : null,
           });
@@ -1253,11 +1406,15 @@
         }
 
         if (track.sie > 0 && (track.swr === null || track.sie > track.swr)) {
-          const extraSie = track.swr > 0 ? track.sie - track.swr : track.sie;
+          const hasPriorSwr = track.swr > 0;
+          const extraSie = hasPriorSwr ? track.sie - track.swr : track.sie;
+          const sieLabel = hasPriorSwr
+            ? `On error · +${formatShortDuration(extraSie)} (${formatShortDuration(track.sie)} from stale)`
+            : `On error · +${formatShortDuration(track.sie)}`;
           segs.push({
             kind: 'error',
-            label: `On error · +${formatShortDuration(track.sie)}`,
-            tick: cursor === 0 ? '0' : `+${formatShortDuration(cursor)}`,
+            label: sieLabel,
+            tick: tickAt(cursor),
             weight: Math.max(1.1, logWeight(extraSie) * 0.85),
             index: sieTok ? sieTok.index : null,
           });
@@ -1269,7 +1426,7 @@
         segs.push({
           kind: 'revalidate',
           label: mustReval ? 'Must revalidate' : 'Revalidate',
-          tick: cursor === 0 ? '0' : `+${formatShortDuration(cursor)}`,
+          tick: tickAt(cursor),
           weight: 1.35,
           index: revalTok ? revalTok.index : null,
         });

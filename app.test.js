@@ -206,7 +206,7 @@ describe('synthesize', () => {
     const imm = synthesize(parseHeader('public, max-age=31536000, immutable').tokens);
     assert.equal(
       imm.summary,
-      'Cached by browsers and CDNs for 1 year, never revalidated on reload, then revalidated with the origin on the next request.',
+      'Cached by browsers and CDNs for 1 year, never revalidated on reload while fresh, then revalidated with the origin once expired.',
     );
 
     const conflict = synthesize(parseHeader('public, private, max-age=60').tokens);
@@ -251,7 +251,7 @@ describe('synthesize', () => {
     );
     assert.equal(
       synthesize(parseHeader('max-age=0, s-maxage=3600').tokens).summary,
-      'Revalidated by browsers on every request and cached by CDNs for 1 hour, then revalidated with the origin on the next request.',
+      'Revalidated by browsers on every request and cached by CDNs for 1 hour, then revalidated with the origin (strictly by CDNs).',
     );
     assert.equal(
       synthesize(parseHeader('no-cache, no-transform').tokens).summary,
@@ -388,7 +388,7 @@ describe('markDiagnostics', () => {
     markDiagnostics(ncSie);
     assert.ok(ncSie.every((t) => t.diagnostic === undefined));
     assert.equal(synthesize(ncSie).note, '');
-    assert.match(synthesize(ncSie).summary, /with a 1 day fallback if the origin errors/);
+    assert.match(synthesize(ncSie).summary, /with a fallback of up to 1 day if the origin errors/);
 
     // no-cache still supersedes immutable and stale-while-revalidate
     const ncImm = parseHeader('no-cache, immutable, stale-while-revalidate=60').tokens;
@@ -492,6 +492,17 @@ describe('markDiagnostics', () => {
       'must-revalidate, stale-while-revalidate=60',
       'private, s-maxage=3600, immutable',
       'private, s-maxage=3600, must-revalidate',
+      'no-cache="Set-Cookie", no-cache',
+      'public, max-age=0, s-maxage=3600, immutable',
+      's-maxage=31536000, immutable',
+      's-maxage=3600, proxy-revalidate',
+      'max-age=060, max-age=60',
+      'max-age=99999999999999999999',
+      'max-age = 60',
+      'max-age= 60',
+      'no-store, max-age = 60',
+      'public, stale-while-revalidate=60',
+      'public, stale-if-error=86400',
     ];
 
     for (const header of cases) {
@@ -864,5 +875,181 @@ describe('random button dice re-roll', () => {
     }
   });
 });
+
+describe('adversarial audit regressions (all 17 findings)', () => {
+  it('#1 excludes s-maxage from hasPositiveTtl when private is set', () => {
+    for (const header of [
+      'private, s-maxage=3600',
+      'private, s-maxage=3600, immutable',
+      'private, s-maxage=3600, must-revalidate',
+    ]) {
+      const { tokens } = parseHeader(header);
+      markDiagnostics(tokens);
+      const { summary, note } = synthesize(tokens);
+      assert.equal(
+        summary,
+        'Restricted to the user\u2019s browser cache; shared CDNs and proxies must not store it.',
+        `Unexpected summary for "${header}"`,
+      );
+      assert.match(note, /private forbids shared caches from storing/);
+    }
+  });
+
+  it('#2 marks field-qualified private/no-cache superseded when bare form is also present', () => {
+    for (const header of ['private="Set-Cookie", private', 'no-cache="Set-Cookie", no-cache']) {
+      const { tokens } = parseHeader(header);
+      markDiagnostics(tokens);
+      assert.equal(tokens[0].diagnostic, 'superseded', `Expected field-qualified token superseded in "${header}"`);
+      assert.equal(tokens[1].diagnostic, undefined, `Expected bare token kept active in "${header}"`);
+    }
+  });
+
+  it('#3 flags unclosed quotes and whitespace-only quoted field lists and unescapes quoted-pair', () => {
+    for (const bad of ['no-cache="Set-Cookie', 'private="Set-Cookie', 'private="   "', 'no-cache="   "', 'private="abc\\"']) {
+      const { tokens } = parseHeader(bad);
+      assert.equal(tokens[0].diagnostic, 'error', `Expected error for "${bad}"`);
+    }
+
+    const escaped = parseHeader('private="Set-Cookie, \\"X-Test\\"", max-age=60').tokens;
+    assert.equal(escaped[0].value, 'Set-Cookie, "X-Test"');
+    const escapedPair = parseHeader('private="a\\b"').tokens;
+    assert.equal(escapedPair[0].value, 'ab');
+  });
+
+  it('#4 scopes immutable to Browser/unified tracks and warns with max-age=0 or s-maxage only', () => {
+    const zeroMax = parseHeader('public, max-age=0, s-maxage=3600, immutable').tokens;
+    markDiagnostics(zeroMax);
+    assert.equal(zeroMax[3].diagnostic, 'warning');
+    assert.match(synthesize(zeroMax).note, /browser reload optimization.*max-age=0/i);
+    assert.doesNotMatch(synthesize(zeroMax).summary, /never revalidated on reload/i);
+    const zeroMaxTracks = buildTimelineTracks(zeroMax);
+    assert.doesNotMatch(zeroMaxTracks[1].segments[0].label, /immutable/i);
+
+    const sMaxOnly = parseHeader('s-maxage=31536000, immutable').tokens;
+    markDiagnostics(sMaxOnly);
+    assert.equal(sMaxOnly[1].diagnostic, 'warning');
+    assert.match(synthesize(sMaxOnly).note, /browser reload optimization.*s-maxage/i);
+    assert.doesNotMatch(synthesize(sMaxOnly).summary, /never revalidated on reload/i);
+    const sMaxTracks = buildTimelineTracks(sMaxOnly);
+    assert.equal(sMaxTracks[0].scope, 'CDN / shared cache');
+    assert.doesNotMatch(sMaxTracks[0].segments[0].label, /immutable/i);
+  });
+
+  it('#5 fixes standalone swr/sie grammar and avoids @0 tick when no explicit TTL exists', () => {
+    const swrOnly = parseHeader('stale-while-revalidate=60').tokens;
+    markDiagnostics(swrOnly);
+    assert.equal(
+      synthesize(swrOnly).summary,
+      'Applies auxiliary caching rules without an explicit freshness lifetime; once stale, serves stale for up to 1 minute while revalidating.',
+    );
+    assert.equal(buildTimelineTracks(swrOnly)[0].segments[0].tick, 'after expiry');
+
+    const sieOnly = parseHeader('stale-if-error=86400').tokens;
+    markDiagnostics(sieOnly);
+    assert.equal(
+      synthesize(sieOnly).summary,
+      'Applies auxiliary caching rules without an explicit freshness lifetime; once stale, serves stale with a fallback of up to 1 day if the origin errors.',
+    );
+    assert.equal(buildTimelineTracks(sieOnly)[0].segments[0].tick, 'after expiry');
+  });
+
+  it('#6 mentions CDN strict revalidation in synthesize() when s-maxage is set', () => {
+    const equal = synthesize(parseHeader('public, max-age=31536000, s-maxage=31536000').tokens);
+    assert.match(equal.summary, /strictly by CDNs/);
+
+    const diff = synthesize(parseHeader('s-maxage=60, max-age=3600').tokens);
+    assert.match(diff.summary, /strictly by CDNs/);
+  });
+
+  it('#7 drops redundant "(strictly by CDNs)" and warns on s-maxage + proxy-revalidate', () => {
+    const { tokens } = parseHeader('s-maxage=3600, proxy-revalidate');
+    markDiagnostics(tokens);
+    const res = synthesize(tokens);
+    assert.equal(
+      res.summary,
+      'Cached by shared CDNs for 1 hour, then strictly revalidated with the origin before reuse.',
+    );
+    assert.equal(tokens[1].diagnostic, 'superseded');
+    assert.match(res.note, /s-maxage already implies proxy-revalidate/);
+  });
+
+  it('#8 treats numerically identical delta-seconds duplicates (060 vs 60) as redundant, not conflicting', () => {
+    const { tokens } = parseHeader('max-age=060, max-age=60');
+    markDiagnostics(tokens);
+    assert.equal(tokens[1].diagnostic, 'superseded');
+    assert.equal(synthesize(tokens).note, 'Note: max-age appears more than once; duplicates are redundant.');
+  });
+
+  it('#9 clarifies overlapping swr and sie timeline labels', () => {
+    const sieShorter = buildTimelineTracks(parseHeader('max-age=60, stale-while-revalidate=3600, stale-if-error=30').tokens);
+    assert.equal(sieShorter[0].segments[1].label, 'Stale · +1h (error · +30s)');
+
+    const sieLonger = buildTimelineTracks(parseHeader('max-age=60, stale-while-revalidate=30, stale-if-error=3600').tokens);
+    assert.equal(sieLonger[0].segments[2].label, 'On error · +59m 30s (1h from stale)');
+  });
+
+  it('#10 applies strict-cache caveat consistently to must-revalidate and proxy-revalidate with swr/sie', () => {
+    const mrSie = synthesize(parseHeader('public, max-age=60, stale-if-error=300, must-revalidate').tokens);
+    assert.match(mrSie.summary, /strict caches may refuse stale due to must-revalidate/);
+
+    const prSwr = synthesize(parseHeader('proxy-revalidate, max-age=60, stale-while-revalidate=30').tokens);
+    assert.match(prSwr.summary, /strict caches may refuse stale due to proxy-revalidate/);
+  });
+
+  it('#11 uses grammatical "with a fallback of up to <duration>" phrasing', () => {
+    const res = synthesize(parseHeader('max-age=300, stale-if-error=10800, stale-while-revalidate=10800, public').tokens);
+    assert.match(res.summary, /with a fallback of up to 3 hours if the origin errors/);
+  });
+
+  it('#12 warns when overflowing delta-seconds is clamped to MAX_DELTA_SECONDS', () => {
+    const { tokens } = parseHeader('max-age=99999999999999999999');
+    markDiagnostics(tokens);
+    assert.equal(tokens[0].secs, MAX_DELTA_SECONDS);
+    assert.equal(tokens[0].diagnostic, 'warning');
+    assert.match(synthesize(tokens).note, /clamped to 10,000 years/);
+  });
+
+  it('#13 warns when whitespace appears around "=" in directives', () => {
+    for (const header of ['max-age = 60', 'max-age= 60', 'max-age =60']) {
+      const { tokens } = parseHeader(header);
+      markDiagnostics(tokens);
+      assert.equal(tokens[0].diagnostic, 'warning', `Expected warning for "${header}"`);
+      assert.match(synthesize(tokens).note, /whitespace around "=" in max-age/);
+    }
+  });
+
+  it('#14 adds getUseCase() branches for s-maxage < max-age and s-maxage=0', () => {
+    assert.match(
+      getUseCase(parseHeader('s-maxage=60, max-age=3600').tokens),
+      /shorter CDN edge TTL/i,
+    );
+    assert.match(
+      getUseCase(parseHeader('s-maxage=0, max-age=3600').tokens),
+      /shared CDNs always revalidate/i,
+    );
+  });
+
+  it('#15 appends short-TTL caveat to getUseCase() for immutable with short max-age', () => {
+    const text = getUseCase(parseHeader('public, max-age=60, immutable').tokens);
+    assert.match(text, /content-hashed static assets/i);
+    assert.match(text, /short 1 minute max-age/i);
+  });
+
+  it('#16 uses "while fresh" and "once expired" phrasing for immutable', () => {
+    const res = synthesize(parseHeader('public, max-age=31536000, immutable').tokens);
+    assert.match(res.summary, /never revalidated on reload while fresh/);
+    assert.match(res.summary, /once expired/);
+  });
+
+  it('#17 formats multi-unit durations with "and" instead of ambiguous commas', () => {
+    assert.equal(formatDuration(946708560), '30 years and 7 days');
+    const res = synthesize(parseHeader('public, max-age=946708560').tokens);
+    assert.equal(
+      res.summary,
+      'Cached by browsers and CDNs for 30 years and 7 days, then revalidated with the origin on the next request.',
+    );
+  });
+});
+
 
 
