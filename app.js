@@ -1486,6 +1486,28 @@
     }
   }
 
+  function undoHistory() {
+    if (undoStack.length <= 1) return false;
+    redoStack.push(undoStack.pop());
+    const entry = undoStack[undoStack.length - 1];
+    applyHistoryEntry(entry);
+    if (document.activeElement !== headerInputEl) {
+      announce(`Undid to ${entry.value || 'empty header'}.`);
+    }
+    return true;
+  }
+
+  function redoHistory() {
+    if (redoStack.length === 0) return false;
+    const next = redoStack.pop();
+    undoStack.push(next);
+    applyHistoryEntry(next);
+    if (document.activeElement !== headerInputEl) {
+      announce(`Redid to ${next.value || 'empty header'}.`);
+    }
+    return true;
+  }
+
   function scheduleLayout() {
     if (layoutRafId !== null) cancelAnimationFrame(layoutRafId);
     layoutRafId = requestAnimationFrame(() => {
@@ -2145,23 +2167,6 @@
     const mod = e.metaKey || e.ctrlKey;
     if (mod && !e.altKey) {
       const key = e.key.toLowerCase();
-      if (key === 'z' && !e.shiftKey) {
-        e.preventDefault();
-        if (undoStack.length > 1) {
-          redoStack.push(undoStack.pop());
-          applyHistoryEntry(undoStack[undoStack.length - 1]);
-        }
-        return;
-      }
-      if ((key === 'z' && e.shiftKey) || (key === 'y' && !e.shiftKey)) {
-        e.preventDefault();
-        if (redoStack.length > 0) {
-          const next = redoStack.pop();
-          undoStack.push(next);
-          applyHistoryEntry(next);
-        }
-        return;
-      }
       // Block rich-text formatting shortcuts when contenteditable="plaintext-only" falls back to "true"
       if (key === 'b' || key === 'i' || key === 'u') {
         e.preventDefault();
@@ -2198,12 +2203,42 @@
     }
   });
 
-  // Press Cmd/Ctrl+K anywhere to jump straight to editing (avoids single-character shortcuts per WCAG 2.1.4)
+  // Global keyboard shortcuts (avoids single-character shortcuts per WCAG 2.1.4):
+  // - Cmd/Ctrl+K: jump straight to editing
+  // - Cmd/Ctrl+Z / Cmd/Ctrl+Shift+Z / Ctrl+Y: app-wide undo/redo (works after Random/preset clicks)
   document.addEventListener('keydown', (e) => {
-    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+    if (e.defaultPrevented || e.isComposing) return;
+    const mod = e.metaKey || e.ctrlKey;
+    if (!mod || e.altKey) return;
+
+    const key = e.key.toLowerCase();
+    if (!e.shiftKey && key === 'k') {
       e.preventDefault();
       headerInputEl.focus();
       selectAllHeader();
+      return;
+    }
+
+    const target = e.target;
+    const inHeaderInput = target === headerInputEl || (target instanceof Node && headerInputEl.contains(target));
+    const inOtherEditable = !inHeaderInput && target instanceof Element && (
+      target.matches('input, textarea, select') || target.isContentEditable
+    );
+    if (inOtherEditable) return;
+
+    if (key === 'z' && !e.shiftKey) {
+      if (inHeaderInput || undoStack.length > 1) {
+        e.preventDefault();
+        undoHistory();
+      }
+      return;
+    }
+
+    if ((key === 'z' && e.shiftKey) || (key === 'y' && !e.shiftKey)) {
+      if (inHeaderInput || redoStack.length > 0) {
+        e.preventDefault();
+        redoHistory();
+      }
     }
   });
 
