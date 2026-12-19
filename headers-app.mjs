@@ -840,6 +840,54 @@ function renderTimeline(tracks) {
   timelineEl.replaceChildren(frag);
 }
 
+function createDiagnosticIcon(tone) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('class', 'cookie-matrix-status-icon');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.5');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+
+  if (tone === 'error') {
+    const circle = document.createElementNS(ns, 'circle');
+    circle.setAttribute('cx', '8');
+    circle.setAttribute('cy', '8');
+    circle.setAttribute('r', '5.75');
+    const line = document.createElementNS(ns, 'line');
+    line.setAttribute('x1', '8');
+    line.setAttribute('y1', '5');
+    line.setAttribute('x2', '8');
+    line.setAttribute('y2', '8.5');
+    const dot = document.createElementNS(ns, 'circle');
+    dot.setAttribute('cx', '8');
+    dot.setAttribute('cy', '11');
+    dot.setAttribute('r', '0.65');
+    dot.setAttribute('fill', 'currentColor');
+    dot.setAttribute('stroke', 'none');
+    svg.append(circle, line, dot);
+  } else {
+    const tri = document.createElementNS(ns, 'path');
+    tri.setAttribute('d', 'M8 2.25 14 13H2L8 2.25Z');
+    const line = document.createElementNS(ns, 'line');
+    line.setAttribute('x1', '8');
+    line.setAttribute('y1', '6.25');
+    line.setAttribute('x2', '8');
+    line.setAttribute('y2', '9.25');
+    const dot = document.createElementNS(ns, 'circle');
+    dot.setAttribute('cx', '8');
+    dot.setAttribute('cy', '11.2');
+    dot.setAttribute('r', '0.65');
+    dot.setAttribute('fill', 'currentColor');
+    dot.setAttribute('stroke', 'none');
+    svg.append(tri, line, dot);
+  }
+  return svg;
+}
+
 function renderCookieMatrix(rows) {
   if (!rows || rows.length === 0) {
     cookieMatrixEl.hidden = true;
@@ -852,17 +900,36 @@ function renderCookieMatrix(rows) {
     const div = document.createElement('div');
     div.className = 'cookie-matrix-row';
     div.dataset.tone = row.tone;
+    if (row.role) {
+      div.dataset.role = row.role;
+    }
     if (row.tokenIndex !== null && row.tokenIndex !== undefined) {
       div.dataset.index = String(row.tokenIndex);
     }
 
     const dt = document.createElement('dt');
     dt.className = 'cookie-matrix-label';
-    dt.textContent = row.label;
+    const dot = document.createElement('span');
+    dot.className = 'cookie-matrix-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    dt.append(dot, document.createTextNode(row.label));
 
     const dd = document.createElement('dd');
     dd.className = 'cookie-matrix-value';
-    dd.textContent = row.value;
+    const valSpan = document.createElement('span');
+    valSpan.className = 'cookie-matrix-text';
+    valSpan.textContent = row.value;
+    dd.append(valSpan);
+
+    if (row.tone === 'warn' || row.tone === 'error') {
+      const status = document.createElement('span');
+      status.className = 'cookie-matrix-status';
+      status.append(
+        createDiagnosticIcon(row.tone),
+        document.createTextNode(row.tone === 'error' ? 'Error' : 'Warning'),
+      );
+      dd.append(status);
+    }
 
     div.append(dt, dd);
     frag.append(div);

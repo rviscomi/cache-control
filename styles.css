@@ -1931,7 +1931,7 @@ html[data-custom-loading] .explainer {
 
 .cookie-matrix-row {
   display: grid;
-  grid-template-columns: 7.5rem 1fr;
+  grid-template-columns: 8.5rem 1fr;
   gap: 0.75rem 1.25rem;
   align-items: baseline;
   padding: 0.6rem 0.25rem;
@@ -1940,32 +1940,84 @@ html[data-custom-loading] .explainer {
 }
 
 .cookie-matrix-row[data-active="true"] {
-  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  background: color-mix(in oklab, var(--ink) 4%, transparent);
 }
 
 .cookie-matrix-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
   font-size: 0.8125rem;
   font-weight: 500;
   color: var(--ink-muted);
 }
 
+.cookie-matrix-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: transparent;
+  border: 1.25px solid var(--ink-subtle);
+}
+
+.cookie-matrix-row[data-role] .cookie-matrix-dot {
+  border-color: transparent;
+}
+
+.cookie-matrix-row[data-role="scope"] .cookie-matrix-dot { background: var(--role-scope); }
+.cookie-matrix-row[data-role="freshness"] .cookie-matrix-dot { background: var(--role-freshness); }
+.cookie-matrix-row[data-role="stale"] .cookie-matrix-dot { background: var(--role-stale); }
+.cookie-matrix-row[data-role="revalidate"] .cookie-matrix-dot { background: var(--role-revalidate); }
+.cookie-matrix-row[data-role="restrict"] .cookie-matrix-dot { background: var(--role-restrict); }
+.cookie-matrix-row[data-role="unknown"] .cookie-matrix-dot { background: var(--role-unknown); }
+
 .cookie-matrix-value {
   margin: 0;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
   font-size: 0.9rem;
   color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
 
-.cookie-matrix-row[data-tone="good"] .cookie-matrix-value {
-  color: var(--role-freshness);
+.cookie-matrix-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
-.cookie-matrix-row[data-tone="warn"] .cookie-matrix-value {
+.cookie-matrix-status-icon {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
+.cookie-matrix-row[data-tone="warn"] .cookie-matrix-status {
   color: var(--role-stale);
 }
 
-.cookie-matrix-row[data-tone="error"] .cookie-matrix-value {
+.cookie-matrix-row[data-tone="error"] .cookie-matrix-status {
   color: var(--role-restrict);
+}
+
+@media (forced-colors: active) {
+  .cookie-matrix-dot {
+    border-color: GrayText;
+  }
+
+  .cookie-matrix-row[data-role] .cookie-matrix-dot {
+    background: CanvasText;
+    border-color: CanvasText;
+  }
 }
 
 /* Raw HTTP response modal dialog */
