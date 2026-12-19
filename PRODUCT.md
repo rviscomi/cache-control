@@ -8,7 +8,7 @@ web
 
 ## Stack
 
-Plain static HTML, CSS, and vanilla JS, with zero build step, instant local preview, and easy static deploy.
+Plain static HTML, CSS, and vanilla JS for the client (zero runtime dependencies, zero frontend build step), hosted on Cloudflare Workers Static Assets with an edge Worker for dynamic Open Graph metadata and `/og.png` card rendering.
 
 ## Users
 
@@ -31,7 +31,7 @@ Used as a fast standalone browser utility, often opened in a tab alongside Chrom
 - Zero-dependency, plain static HTML/CSS/vanilla JS (no build step required).
 - Hero displays the `Cache-Control` header value as huge centered text with color-coded parts.
 - Direct annotations and plain-English explanations underneath each part describing its effect (including human-readable durations for `max-age`, `s-maxage`, `stale-while-revalidate`, `stale-if-error`, etc., and conflict/gotcha callouts when directives interact or contradict each other).
-- Interactive live editing directly in the hero (click/type or paste any `Cache-Control` header value), curated real-world presets, and URL state syncing (`?cache-control=...`) for instant sharing.
+- Interactive live editing directly in the hero (click/type or paste any `Cache-Control` header value), curated real-world presets, and URL state syncing (`?v=...`) for instant sharing with dynamic Open Graph cards.
 - Handles RFC 9111 response (and common request/extension) directives gracefully, including unknown or malformed directives.
 
 ## Product Principles
