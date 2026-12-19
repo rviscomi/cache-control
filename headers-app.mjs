@@ -25,6 +25,7 @@ import { CSP_ROLES, analyzeCspHeader } from './lib/csp.mjs';
 import { HSTS_ROLES, analyzeHstsHeader } from './lib/hsts.mjs';
 import { analyzeResponseInterplay } from './lib/interplay.mjs';
 import { redactHeaderEntries } from './lib/redact.mjs';
+import { tokenizeInlineDirectives } from './lib/rich-text.mjs';
 
 const CC = window.__CACHE_CONTROL__;
 if (!CC) {
@@ -937,30 +938,23 @@ function renderCookieMatrix(rows) {
   cookieMatrixListEl.replaceChildren(frag);
 }
 
-const INLINE_DIRECTIVE_RE = /\b(stale-while-revalidate|stale-if-error|must-revalidate|proxy-revalidate|must-understand|no-transform|no-store|no-cache|s-maxage|immutable|max-age|private|public)(?:=(\d+))?\b/g;
-
-function renderRichText(el, text, tokens, { colorByDirective = false } = {}) {
+function renderRichText(el, text, tokens, { family = 'other' } = {}) {
   el.replaceChildren();
-  const str = String(text || '');
-  if (!colorByDirective) {
-    el.textContent = str;
-    return;
-  }
-  let lastIdx = 0;
-  for (const match of str.matchAll(INLINE_DIRECTIVE_RE)) {
-    const idx = match.index;
-    if (idx > lastIdx) {
-      el.append(document.createTextNode(str.slice(lastIdx, idx)));
+  const parts = tokenizeInlineDirectives(text, {
+    family,
+    tokens,
+    resolveCacheControlRole: CC.getInlineDirectiveRole,
+  });
+  for (const part of parts) {
+    if (part.type === 'text') {
+      el.append(document.createTextNode(part.text));
+    } else {
+      const code = document.createElement('code');
+      code.className = 'inline-code';
+      code.dataset.role = part.role;
+      code.textContent = part.text;
+      el.append(code);
     }
-    const code = document.createElement('code');
-    code.className = 'inline-code';
-    code.dataset.role = CC.getInlineDirectiveRole(match[1], match[2], tokens);
-    code.textContent = match[0];
-    el.append(code);
-    lastIdx = idx + match[0].length;
-  }
-  if (lastIdx < str.length) {
-    el.append(document.createTextNode(str.slice(lastIdx)));
   }
 }
 
@@ -978,12 +972,11 @@ function renderSynthesis(synthesis, { family = 'other', tokens = [] } = {}) {
     synthesisUseEl.textContent = '';
   }
 
-  const isCC = family === 'cache-control';
   if (synthesis.note) {
     synthesisNoteEl.hidden = false;
     const noteText = synthesis.note.trim();
     const formatted = /^note:/i.test(noteText) ? noteText : `Note: ${noteText}`;
-    renderRichText(synthesisNoteEl, formatted, tokens, { colorByDirective: isCC });
+    renderRichText(synthesisNoteEl, formatted, tokens, { family });
     synthesisFactEl.hidden = true;
   } else {
     synthesisNoteEl.hidden = true;
@@ -992,9 +985,9 @@ function renderSynthesis(synthesis, { family = 'other', tokens = [] } = {}) {
       synthesisFactEl.hidden = false;
       synthesisFactEl.replaceChildren();
       if (typeof synthesis.fact === 'string') {
-        renderRichText(synthesisFactEl, `Fact: ${synthesis.fact}`, tokens, { colorByDirective: isCC });
+        renderRichText(synthesisFactEl, `Fact: ${synthesis.fact}`, tokens, { family });
       } else {
-        renderRichText(synthesisFactEl, `Fact: ${synthesis.fact.text || ''}`, tokens, { colorByDirective: isCC });
+        renderRichText(synthesisFactEl, `Fact: ${synthesis.fact.text || ''}`, tokens, { family });
         if (synthesis.fact.source) {
           const cite = document.createElement('cite');
           cite.className = 'synthesis-fact-source';
