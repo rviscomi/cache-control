@@ -796,6 +796,37 @@
         notes.push(`Note: no-cache already forces revalidation on every request, making ${listFmt.format(redundantWithNoCache)} redundant.`);
       }
     }
+    if (has('must-understand') && !has('no-store')) {
+      notes.push('Note: must-understand should be paired with no-store so caches that do not recognize it will not store the response.');
+    }
+    if (!effectiveNoStore && !hasBareNoCache) {
+      const effectiveSMaxAge = hasBarePrivate ? null : sMaxAge;
+      const hasExplicitTtl = maxAge !== null || effectiveSMaxAge !== null;
+      const hasPositiveFreshness = (maxAge !== null && maxAge > 0) || (effectiveSMaxAge !== null && effectiveSMaxAge > 0);
+
+      if (has('immutable') && !hasPositiveFreshness) {
+        const zeroTtls = [];
+        if (maxAge === 0) zeroTtls.push('max-age=0');
+        if (effectiveSMaxAge === 0) zeroTtls.push('s-maxage=0');
+        if (zeroTtls.length > 0) {
+          notes.push(`Note: immutable only applies while a response is fresh, so it has no effect with ${listFmt.format(zeroTtls)}.`);
+        } else {
+          notes.push('Note: immutable only applies while a response is fresh; pair it with a positive max-age or s-maxage.');
+        }
+      }
+
+      if (!hasExplicitTtl) {
+        const needsTtl = [];
+        if (swr !== null) needsTtl.push('stale-while-revalidate');
+        if (sie !== null) needsTtl.push('stale-if-error');
+        if (has('must-revalidate')) needsTtl.push('must-revalidate');
+        if (has('proxy-revalidate') && !hasBarePrivate) needsTtl.push('proxy-revalidate');
+        if (needsTtl.length > 0) {
+          const verb = needsTtl.length === 1 ? 'only takes' : 'only take';
+          notes.push(`Note: ${listFmt.format(needsTtl)} ${verb} effect once a response becomes stale; pair with max-age or s-maxage instead of relying on heuristic freshness.`);
+        }
+      }
+    }
     if (conflictingDuplicates.length > 0) {
       const verb = conflictingDuplicates.length === 1 ? 'appears' : 'appear';
       notes.push(`Note: ${listFmt.format(conflictingDuplicates)} ${verb} more than once with conflicting values; caches handle duplicates inconsistently.`);
@@ -1074,15 +1105,26 @@
   }
 
   /**
-   * Mark valid directives that are superseded or made redundant by stronger directives.
+   * Mark valid directives that are superseded, redundant, or missing a recommended companion directive.
    */
   function markDiagnostics(tokens) {
     const {
+      has,
+      validSecs,
       hasBarePrivate,
       hasBareNoCache,
       effectiveNoStore,
       duplicateIndices,
     } = analyzeTokens(tokens);
+
+    const maxAge = validSecs('max-age');
+    const effectiveSMaxAge = hasBarePrivate ? null : validSecs('s-maxage');
+    const hasExplicitTtl = maxAge !== null || effectiveSMaxAge !== null;
+    const hasPositiveFreshness = (maxAge !== null && maxAge > 0) || (effectiveSMaxAge !== null && effectiveSMaxAge > 0);
+    const missingNoStoreForMustUnderstand = has('must-understand') && !has('no-store');
+    const staleOrRevalNeedsTtl = new Set([
+      'stale-while-revalidate', 'stale-if-error', 'must-revalidate', 'proxy-revalidate',
+    ]);
 
     const overriddenByNoStore = new Set([
       'public', 'private', 'max-age', 's-maxage', 'immutable',
@@ -1105,6 +1147,12 @@
         tok.diagnostic = 'superseded';
       } else if (hasBareNoCache && overriddenByNoCache.has(tok.name)) {
         tok.diagnostic = 'superseded';
+      } else if (missingNoStoreForMustUnderstand && tok.name === 'must-understand') {
+        tok.diagnostic = 'warning';
+      } else if (!effectiveNoStore && !hasBareNoCache && tok.name === 'immutable' && !hasPositiveFreshness) {
+        tok.diagnostic = 'warning';
+      } else if (!effectiveNoStore && !hasBareNoCache && !hasExplicitTtl && staleOrRevalNeedsTtl.has(tok.name)) {
+        tok.diagnostic = 'warning';
       }
     }
   }
@@ -1779,19 +1827,27 @@
       const tokLabel = document.createElement('span');
       tokLabel.className = 'annotation-token';
       tokLabel.textContent = tok.raw;
-      if (tok.diagnostic === 'superseded' || tok.diagnostic === 'error') {
+      if (tok.diagnostic === 'superseded' || tok.diagnostic === 'warning' || tok.diagnostic === 'error') {
         const status = document.createElement('span');
         status.className = 'visually-hidden';
-        status.textContent = tok.diagnostic === 'superseded' ? ' (superseded)' : ' (invalid)';
+        status.textContent = tok.diagnostic === 'superseded'
+          ? ' (superseded)'
+          : tok.diagnostic === 'warning'
+            ? ' (warning)'
+            : ' (invalid)';
         tokLabel.appendChild(status);
       }
 
       const title = document.createElement('h3');
       title.className = 'annotation-title';
-      if (tok.diagnostic === 'superseded' || tok.diagnostic === 'error') {
+      if (tok.diagnostic === 'superseded' || tok.diagnostic === 'warning' || tok.diagnostic === 'error') {
         const statusPrefix = document.createElement('span');
         statusPrefix.className = 'visually-hidden';
-        statusPrefix.textContent = tok.diagnostic === 'error' ? 'Error: ' : 'Superseded: ';
+        statusPrefix.textContent = tok.diagnostic === 'error'
+          ? 'Error: '
+          : tok.diagnostic === 'warning'
+            ? 'Warning: '
+            : 'Superseded: ';
         title.append(statusPrefix, document.createTextNode(tok.title));
       } else {
         title.textContent = tok.title;

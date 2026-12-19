@@ -598,7 +598,8 @@ html[data-custom-loading] .explainer {
   text-decoration-skip-ink: none;
 }
 
-.token[data-diagnostic="superseded"] {
+.token[data-diagnostic="superseded"],
+.token[data-diagnostic="warning"] {
   text-decoration-line: underline;
   text-decoration-style: wavy;
   text-decoration-color: var(--role-stale);
@@ -827,7 +828,8 @@ html[data-custom-loading] .explainer {
   text-underline-offset: 0.18em;
 }
 
-.explainer[data-layout="ledger"] .token[data-diagnostic="superseded"] {
+.explainer[data-layout="ledger"] .token[data-diagnostic="superseded"],
+.explainer[data-layout="ledger"] .token[data-diagnostic="warning"] {
   text-decoration-style: wavy;
   text-decoration-color: var(--role-stale);
   text-underline-offset: 0.18em;

@@ -481,6 +481,17 @@ describe('markDiagnostics', () => {
       'max-age=abc, max-age=3600',
       'no-cache, max-age=abc, max-age=3600',
       'no-store=1, max-age=3600',
+      'must-understand',
+      'must-understand, max-age=3600',
+      'public, immutable',
+      'max-age=0, immutable',
+      'stale-while-revalidate=60',
+      'stale-if-error=86400',
+      'must-revalidate',
+      'proxy-revalidate',
+      'must-revalidate, stale-while-revalidate=60',
+      'private, s-maxage=3600, immutable',
+      'private, s-maxage=3600, must-revalidate',
     ];
 
     for (const header of cases) {
@@ -488,13 +499,49 @@ describe('markDiagnostics', () => {
       markDiagnostics(tokens);
       const { note } = synthesize(tokens);
       const hasNote = note.length > 0;
-      const hasWarningUnderline = tokens.some((t) => t.diagnostic === 'superseded');
+      const hasWarningUnderline = tokens.some((t) => t.diagnostic === 'superseded' || t.diagnostic === 'warning');
       assert.equal(
         hasNote,
         hasWarningUnderline,
         `Mismatch for "${header}": hasNote=${hasNote} ("${note}") vs hasWarningUnderline=${hasWarningUnderline}`,
       );
     }
+  });
+
+  it('warns when directives are missing a recommended companion directive', () => {
+    const mu = parseHeader('must-understand, max-age=3600').tokens;
+    markDiagnostics(mu);
+    assert.equal(mu[0].diagnostic, 'warning');
+    assert.equal(mu[1].diagnostic, undefined);
+    assert.match(synthesize(mu).note, /must-understand should be paired with no-store/);
+
+    const pubImm = parseHeader('public, immutable').tokens;
+    markDiagnostics(pubImm);
+    assert.equal(pubImm[0].diagnostic, undefined);
+    assert.equal(pubImm[1].diagnostic, 'warning');
+    assert.match(synthesize(pubImm).note, /immutable only applies while a response is fresh; pair it with a positive max-age or s-maxage/);
+
+    const zeroImm = parseHeader('max-age=0, immutable').tokens;
+    markDiagnostics(zeroImm);
+    assert.equal(zeroImm[0].diagnostic, undefined);
+    assert.equal(zeroImm[1].diagnostic, 'warning');
+    assert.match(synthesize(zeroImm).note, /has no effect with max-age=0/);
+
+    const swrAlone = parseHeader('stale-while-revalidate=60, stale-if-error=86400').tokens;
+    markDiagnostics(swrAlone);
+    assert.equal(swrAlone[0].diagnostic, 'warning');
+    assert.equal(swrAlone[1].diagnostic, 'warning');
+    assert.match(synthesize(swrAlone).note, /stale-while-revalidate and stale-if-error only take effect once a response becomes stale/);
+
+    const mrAlone = parseHeader('must-revalidate').tokens;
+    markDiagnostics(mrAlone);
+    assert.equal(mrAlone[0].diagnostic, 'warning');
+    assert.match(synthesize(mrAlone).note, /must-revalidate only takes effect once a response becomes stale/);
+
+    const prAlone = parseHeader('proxy-revalidate').tokens;
+    markDiagnostics(prAlone);
+    assert.equal(prAlone[0].diagnostic, 'warning');
+    assert.match(synthesize(prAlone).note, /proxy-revalidate only takes effect once a response becomes stale/);
   });
 });
 
