@@ -1612,6 +1612,8 @@
   }
 
   // DOM references
+  const pageEl = document.querySelector('.page');
+  const mainEl = document.getElementById('main');
   const explainerEl = document.querySelector('.explainer');
   const headerEditorEl = document.getElementById('header-editor');
   const headerInputEl = document.getElementById('header-input');
@@ -2458,6 +2460,23 @@
 
   headerInputEl.addEventListener('blur', () => {
     delete headerInputEl.dataset.pointerFocus;
+  });
+
+  // Prevent clicking bare page/stage padding from resolving a caret into the contenteditable
+  // (Chromium's PositionForPoint walks into descendants and focuses/selects #header-input).
+  const bareBackgrounds = new Set(
+    [document.documentElement, document.body, pageEl, mainEl, explainerEl].filter(Boolean)
+  );
+  document.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || !bareBackgrounds.has(e.target)) return;
+    e.preventDefault();
+    if (document.activeElement === headerInputEl) {
+      headerInputEl.blur();
+    }
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed) {
+      selection.removeAllRanges();
+    }
   });
 
   // Allow clicking anywhere on the header editor padding to focus input
