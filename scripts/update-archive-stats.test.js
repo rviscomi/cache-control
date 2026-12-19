@@ -26,6 +26,8 @@ describe('update-archive-stats', () => {
     assert.throws(() => parseArgs(['--client', 'tablet']), /Invalid --client/);
     assert.throws(() => parseArgs(['--source', 'other']), /Invalid --source/);
     assert.throws(() => parseArgs(['--date', '2027/01/01']), /Invalid --date/);
+    assert.throws(() => parseArgs(['--date', '2027-02-30']), /Invalid --date/);
+    assert.throws(() => parseArgs(['--source', 'crawl', '--max-rank', '100abc']), /Invalid --max-rank/);
     assert.throws(() => parseArgs(['--max-rank', '1000']), /only be used with --source crawl/);
   });
 

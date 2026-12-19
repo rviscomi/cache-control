@@ -48,6 +48,31 @@ const TABLES = {
   crawl: 'httparchive.crawl.requests',
 };
 
+function parsePositiveInt(flag, raw) {
+  if (!/^\d+$/.test(raw)) {
+    throw new Error(`Invalid ${flag} "${raw}". Expected a positive integer.`);
+  }
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n) || n <= 0) {
+    throw new Error(`Invalid ${flag} "${raw}". Expected a positive integer.`);
+  }
+  return n;
+}
+
+function isValidIsoDate(isoDate) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return (
+    dt.getUTCFullYear() === year &&
+    dt.getUTCMonth() === month - 1 &&
+    dt.getUTCDate() === day
+  );
+}
+
 export function parseArgs(argv) {
   const opts = {
     date: null,
@@ -76,9 +101,9 @@ export function parseArgs(argv) {
     else if (arg === '--date') opts.date = next();
     else if (arg === '--client') opts.client = next();
     else if (arg === '--source') opts.source = next();
-    else if (arg === '--max-rank') opts.maxRank = Number.parseInt(next(), 10);
+    else if (arg === '--max-rank') opts.maxRank = parsePositiveInt('--max-rank', next());
     else if (arg === '--project-id') opts.projectId = next();
-    else if (arg === '--max-bytes-billed') opts.maxBytesBilled = Number.parseInt(next(), 10);
+    else if (arg === '--max-bytes-billed') opts.maxBytesBilled = parsePositiveInt('--max-bytes-billed', next());
     else if (arg === '--from-json') opts.fromJson = next();
     else if (arg === '--save-raw') opts.saveRaw = next();
     else throw new Error(`Unknown option: ${arg}`);
@@ -90,17 +115,11 @@ export function parseArgs(argv) {
   if (!['sample', 'crawl'].includes(opts.source)) {
     throw new Error(`Invalid --source "${opts.source}". Expected "sample" or "crawl".`);
   }
-  if (opts.date && !/^\d{4}-\d{2}-\d{2}$/.test(opts.date)) {
-    throw new Error(`Invalid --date "${opts.date}". Expected YYYY-MM-DD.`);
-  }
-  if (opts.maxRank !== null && (!Number.isFinite(opts.maxRank) || opts.maxRank <= 0)) {
-    throw new Error(`Invalid --max-rank "${opts.maxRank}". Expected a positive integer.`);
+  if (opts.date && !isValidIsoDate(opts.date)) {
+    throw new Error(`Invalid --date "${opts.date}". Expected a valid YYYY-MM-DD date.`);
   }
   if (opts.maxRank !== null && opts.source !== 'crawl') {
     throw new Error('--max-rank can only be used with --source crawl.');
-  }
-  if (opts.maxBytesBilled !== null && (!Number.isFinite(opts.maxBytesBilled) || opts.maxBytesBilled <= 0)) {
-    throw new Error(`Invalid --max-bytes-billed "${opts.maxBytesBilled}". Expected a positive integer.`);
   }
 
   return opts;
@@ -277,22 +296,30 @@ export function updateIndexHtmlContent(content, stats) {
   return content.replace(re, replacement);
 }
 
-function getLatestCrawlDate() {
-  const out = execFileSync(
-    'bq',
-    [
-      'head',
-      '-n',
-      '1',
-      '--format=json',
-      '--selected_fields=date',
-      'httparchive:sample_data.requests_10k',
-    ],
-    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
-  );
+function getLatestCrawlDate(projectId) {
+  let out;
+  try {
+    out = execFileSync(
+      'bq',
+      [
+        '--quiet',
+        `--project_id=${projectId}`,
+        'head',
+        '-n',
+        '1',
+        '--format=json',
+        '--selected_fields=date',
+        'httparchive:sample_data.requests_10k',
+      ],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+  } catch (err) {
+    const detail = (err.stderr || err.stdout || err.message || '').toString().trim();
+    throw new Error(`bq head failed: ${detail}`);
+  }
   const rows = JSON.parse(out);
   const date = rows?.[0]?.date;
-  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+  if (!date || !isValidIsoDate(date)) {
     throw new Error(`Could not determine latest crawl date from bq head output: ${out}`);
   }
   return date;
@@ -378,7 +405,7 @@ function main() {
   }
 
   if (opts.check) {
-    const latest = opts.date || getLatestCrawlDate();
+    const latest = opts.date || getLatestCrawlDate(opts.projectId);
     const current = readCurrentStatsDate();
     const updateAvailable = current !== latest;
     writeGithubOutput('latest_date', latest);
@@ -404,7 +431,7 @@ function main() {
     }
   } else {
     if (!crawlDate) {
-      crawlDate = getLatestCrawlDate();
+      crawlDate = getLatestCrawlDate(opts.projectId);
     }
     opts.date = crawlDate;
     const sql = buildSql(opts);

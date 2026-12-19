@@ -22,6 +22,10 @@ on:
         description: 'Optional rank limit when source=crawl'
         required: false
         type: string
+      max_bytes_billed:
+        description: 'Optional BigQuery --maximum_bytes_billed override (required for source=crawl)'
+        required: false
+        type: string
       dry_run:
         description: 'Only validate SQL and print projected cost'
         required: false
@@ -60,13 +64,16 @@ jobs:
 
       - name: Set up gcloud and bq CLI
         uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ vars.GCP_BILLING_PROJECT || 'httparchive' }}
 
       - name: Check for new HTTP Archive crawl
         id: check
         env:
           INPUT_DATE: ${{ inputs.date }}
+          BILLING_PROJECT: ${{ vars.GCP_BILLING_PROJECT || 'httparchive' }}
         run: |
-          args=(--check)
+          args=(--check --project-id "$BILLING_PROJECT")
           if [ -n "$INPUT_DATE" ]; then
             args+=(--date "$INPUT_DATE")
           fi
@@ -84,8 +91,9 @@ jobs:
           INPUT_DATE: ${{ inputs.date }}
           INPUT_SOURCE: ${{ inputs.source || 'sample' }}
           INPUT_MAX_RANK: ${{ inputs.max_rank }}
+          BILLING_PROJECT: ${{ vars.GCP_BILLING_PROJECT || 'httparchive' }}
         run: |
-          args=(--dry-run --source "$INPUT_SOURCE")
+          args=(--dry-run --source "$INPUT_SOURCE" --project-id "$BILLING_PROJECT")
           if [ -n "$INPUT_DATE" ]; then
             args+=(--date "$INPUT_DATE")
           fi
@@ -102,7 +110,7 @@ jobs:
           INPUT_SOURCE: ${{ inputs.source || 'sample' }}
           INPUT_MAX_RANK: ${{ inputs.max_rank }}
           BILLING_PROJECT: ${{ vars.GCP_BILLING_PROJECT || 'httparchive' }}
-          MAX_BYTES_BILLED: ${{ vars.BQ_MAX_BYTES_BILLED }}
+          MAX_BYTES_BILLED: ${{ inputs.max_bytes_billed || vars.BQ_MAX_BYTES_BILLED }}
         run: |
           args=(--source "$INPUT_SOURCE" --project-id "$BILLING_PROJECT")
           if [ -n "$INPUT_DATE" ]; then

@@ -89,7 +89,7 @@ top_bank AS (
   FROM top_bank_counts
   QUALIFY ROW_NUMBER() OVER (PARTITION BY normalized_key ORDER BY freq DESC, display_value ASC) = 1
   ORDER BY freq DESC
-  LIMIT 100
+  LIMIT 120
 )
 SELECT
   s.*,
