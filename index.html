@@ -146,19 +146,12 @@
     </div>
 
     <main id="main" class="stage">
-      <section class="multi-bar" id="multi-bar" hidden>
-        <div class="multi-bar-head">
-          <div class="group-tabs" id="group-tabs" role="tablist" focusgroup="tablist nomemory" aria-label="Header groups"></div>
+      <section class="response-sheet" id="response-sheet" aria-label="HTTP response headers" hidden>
+        <div class="response-toolbar" id="response-toolbar">
+          <div class="group-filters" id="group-filters" role="group" aria-label="Filter header groups"></div>
           <button type="button" id="multi-exit-btn" class="multi-exit-btn" aria-label="Exit multi-header response">Exit</button>
         </div>
-        <div class="interplay-banner" id="interplay-banner" hidden></div>
-        <nav class="header-pager" id="header-pager" aria-label="Headers in group" hidden>
-          <button type="button" id="pager-prev" class="pager-arrow" aria-label="Previous header">←</button>
-          <span class="pager-current" id="pager-current"></span>
-          <span class="pager-count" id="pager-count"></span>
-          <button type="button" id="pager-next" class="pager-arrow" aria-label="Next header">→</button>
-        </nav>
-        <div class="pager-siblings" id="pager-siblings" role="group" aria-label="Headers in active group" hidden></div>
+        <div class="response-groups" id="response-groups"></div>
       </section>
 
       <section class="explainer" id="header-panel">
