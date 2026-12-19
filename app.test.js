@@ -702,7 +702,7 @@ describe('REAL_WORLD_BANK', () => {
       seenOrderInsensitive.add(canonicalKey);
     }
 
-    assert.equal(REAL_WORLD_BANK.length, 30);
+    assert.equal(REAL_WORLD_BANK.length, 100);
   });
 });
 
