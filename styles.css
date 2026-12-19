@@ -569,7 +569,9 @@ html[data-custom-loading] .explainer {
   pointer-events: none;
 }
 
-.header-input:focus-visible {
+/* Browsers always match :focus-visible on editable text even on mouse click.
+   Suppress the outer ring for pointer focus while keeping it for keyboard focus. */
+.header-input:focus-visible:not([data-pointer-focus="true"]) {
   outline: 2px solid var(--ink);
   outline-offset: 4px;
   border-radius: 4px;

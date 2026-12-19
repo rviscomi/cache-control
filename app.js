@@ -2195,10 +2195,46 @@
     render(clean, { syncUrl: true, preserveSelection: true });
   });
 
+  // Suppress focus ring on pointer-initiated focus (browsers always match :focus-visible on editable text)
+  let pendingPointerFocus = false;
+
+  headerEditorEl.addEventListener('pointerdown', () => {
+    pendingPointerFocus = true;
+    if (document.activeElement === headerInputEl) {
+      headerInputEl.dataset.pointerFocus = 'true';
+    }
+  });
+
+  window.addEventListener('pointerup', () => {
+    if (pendingPointerFocus) {
+      setTimeout(() => { pendingPointerFocus = false; }, 0);
+    }
+  });
+
+  window.addEventListener('pointercancel', () => {
+    pendingPointerFocus = false;
+  });
+
+  headerInputEl.addEventListener('focus', () => {
+    if (pendingPointerFocus) {
+      headerInputEl.dataset.pointerFocus = 'true';
+      pendingPointerFocus = false;
+    } else {
+      delete headerInputEl.dataset.pointerFocus;
+    }
+  });
+
+  headerInputEl.addEventListener('blur', () => {
+    delete headerInputEl.dataset.pointerFocus;
+  });
+
   // Allow clicking anywhere on the header editor padding to focus input
 
   headerEditorEl.addEventListener('click', (e) => {
     if (e.target !== headerInputEl && !headerInputEl.contains(e.target)) {
+      if (e.detail !== 0) {
+        pendingPointerFocus = true;
+      }
       headerInputEl.focus();
     }
   });
@@ -2207,6 +2243,7 @@
   // - Cmd/Ctrl+K: jump straight to editing
   // - Cmd/Ctrl+Z / Cmd/Ctrl+Shift+Z / Ctrl+Y: app-wide undo/redo (works after Random/preset clicks)
   document.addEventListener('keydown', (e) => {
+    pendingPointerFocus = false;
     if (e.defaultPrevented || e.isComposing) return;
     const mod = e.metaKey || e.ctrlKey;
     if (!mod || e.altKey) return;
@@ -2214,6 +2251,7 @@
     const key = e.key.toLowerCase();
     if (!e.shiftKey && key === 'k') {
       e.preventDefault();
+      delete headerInputEl.dataset.pointerFocus;
       headerInputEl.focus();
       selectAllHeader();
       return;
