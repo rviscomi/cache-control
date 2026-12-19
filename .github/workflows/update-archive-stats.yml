@@ -1,0 +1,125 @@
+name: Update HTTP Archive Stats
+
+on:
+  schedule:
+    # Run mid-month after the HTTP Archive monthly crawl publishes (1st of month -> ~10th-14th release).
+    - cron: '0 14 15 * *'
+  workflow_dispatch:
+    inputs:
+      date:
+        description: 'Crawl date (YYYY-MM-DD). Leave blank to auto-detect latest.'
+        required: false
+        type: string
+      source:
+        description: 'BigQuery source table'
+        required: false
+        default: sample
+        type: choice
+        options:
+          - sample
+          - crawl
+      max_rank:
+        description: 'Optional rank limit when source=crawl'
+        required: false
+        type: string
+      dry_run:
+        description: 'Only validate SQL and print projected cost'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  pull-requests: write
+  id-token: write
+
+concurrency:
+  group: update-archive-stats
+  cancel-in-progress: false
+
+jobs:
+  update-stats:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Set up gcloud and bq CLI
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Check for new HTTP Archive crawl
+        id: check
+        continue-on-error: true
+        run: |
+          ARGS="--check"
+          if [ -n "${{ inputs.date }}" ]; then
+            ARGS="$ARGS --date ${{ inputs.date }}"
+          fi
+          node scripts/update-archive-stats.mjs $ARGS
+
+      - name: Run BigQuery dry-run cost estimate
+        if: steps.check.outputs.update_available == 'true' || github.event_name == 'workflow_dispatch'
+        run: |
+          ARGS="--dry-run --source ${{ inputs.source || 'sample' }}"
+          if [ -n "${{ inputs.date }}" ]; then
+            ARGS="$ARGS --date ${{ inputs.date }}"
+          fi
+          if [ -n "${{ inputs.max_rank }}" ]; then
+            ARGS="$ARGS --max-rank ${{ inputs.max_rank }}"
+          fi
+          node scripts/update-archive-stats.mjs $ARGS
+
+      - name: Update HTTP Archive stats
+        id: update
+        if: (steps.check.outputs.update_available == 'true' || github.event_name == 'workflow_dispatch') && inputs.dry_run != true
+        run: |
+          ARGS="--source ${{ inputs.source || 'sample' }} --project-id ${{ vars.GCP_BILLING_PROJECT || 'httparchive' }}"
+          if [ -n "${{ inputs.date }}" ]; then
+            ARGS="$ARGS --date ${{ inputs.date }}"
+          fi
+          if [ -n "${{ inputs.max_rank }}" ]; then
+            ARGS="$ARGS --max-rank ${{ inputs.max_rank }}"
+          fi
+          if [ -n "${{ vars.BQ_MAX_BYTES_BILLED }}" ]; then
+            ARGS="$ARGS --max-bytes-billed ${{ vars.BQ_MAX_BYTES_BILLED }}"
+          fi
+          node scripts/update-archive-stats.mjs $ARGS
+
+      - name: Run tests
+        if: (steps.check.outputs.update_available == 'true' || github.event_name == 'workflow_dispatch') && inputs.dry_run != true
+        run: npm test
+
+      - name: Create pull request
+        if: (steps.check.outputs.update_available == 'true' || github.event_name == 'workflow_dispatch') && inputs.dry_run != true
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: chore/archive-stats-${{ steps.update.outputs.crawl_date }}
+          delete-branch: true
+          commit-message: "Update HTTP Archive stats to ${{ steps.update.outputs.crawl_label }}"
+          title: "Update HTTP Archive stats (${{ steps.update.outputs.crawl_label }})"
+          body: |
+            Automated monthly refresh of HTTP Archive `Cache-Control` stats and `REAL_WORLD_BANK`.
+
+            - **Crawl date:** `${{ steps.update.outputs.crawl_date }}` (${{ steps.update.outputs.crawl_label }})
+            - **Source:** `${{ inputs.source || 'sample' }}`
+            - **Responses analyzed:** `${{ steps.update.outputs.total_responses }}`
+            - **Files updated:** `data/archive-stats.json`, `app.js`, `index.html`
+
+            `npm test` passed on this branch.
+          labels: |
+            automated
+            data

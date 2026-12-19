@@ -7,6 +7,7 @@ const path = require('node:path');
 
 const {
   DEFAULT_HEADER,
+  ARCHIVE_STATS,
   REAL_WORLD_BANK,
   DICE_PIPS,
   DIRECTIVE_NAME_RE,
@@ -584,7 +585,7 @@ describe('getArchiveFact', () => {
     assert.equal(getArchiveFact(parseHeader('stale-while-revalidate=abc').tokens), null);
     assert.equal(getArchiveFact(parseHeader('s-maxage=abc').tokens), null);
     assert.match(getArchiveFact(parseHeader('post-check=0').tokens), /IE5/);
-    assert.match(getArchiveFact(parseHeader('stale-while-revalidate=60').tokens), /3\.0%/);
+    assert.match(getArchiveFact(parseHeader('stale-while-revalidate=60').tokens), new RegExp(`${ARCHIVE_STATS.directives['stale-while-revalidate'].replace('.', '\\.')}%`));
   });
 });
 

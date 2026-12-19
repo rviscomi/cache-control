@@ -4,7 +4,10 @@
   "scripts": {
     "test": "node --test",
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy"
+    "deploy": "wrangler deploy",
+    "stats:check": "node scripts/update-archive-stats.mjs --check",
+    "stats:dry-run": "node scripts/update-archive-stats.mjs --dry-run",
+    "stats:update": "node scripts/update-archive-stats.mjs"
   },
   "dependencies": {
     "@cf-wasm/resvg": "^0.5.1",

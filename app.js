@@ -3,7 +3,42 @@
 
   const DEFAULT_HEADER = 'public, max-age=3600, stale-while-revalidate=86400';
 
+  // <archive-stats:start>
   // Top 100 real-world Cache-Control values observed in the Dec 2026 HTTP Archive crawl
+  const ARCHIVE_STATS = Object.freeze({
+    date: '2026-12-01',
+    label: 'Dec 2026',
+    client: 'mobile',
+    source: 'httparchive.sample_data.requests_10k',
+    totalResponses: null,
+    exact: Object.freeze({
+      'immutable,max-age=31536000,public': '5.3',
+      'must-revalidate,no-cache,no-store': '7.8',
+      'must-revalidate,no-cache': '4.7',
+      'no-cache': '3.0',
+      'no-store': '0.9',
+    }),
+    directives: Object.freeze({
+      'no-cache': '30.4',
+      'no-store': '21.3',
+      'post-check': '1.2',
+      'stale-while-revalidate': '3.0',
+      'stale-if-error': '1.3',
+      immutable: '11.1',
+      's-maxage': '4.4',
+    }),
+    maxAge: Object.freeze({
+      31557600: '0.8',
+      315360000: '1.7',
+      31536000: '18.5',
+      2592000: '5.9',
+      86400: '5.3',
+      604800: '3.6',
+      3600: '2.9',
+      0: '10.7',
+    }),
+  });
+
   const REAL_WORLD_BANK = [
     'no-cache, no-store, must-revalidate',
     'public, max-age=31536000, immutable',
@@ -106,6 +141,7 @@
     'no-store, no-cache, must-revalidate, post-check=0, pre-check=0',
     'public, max-age=31536000, s-maxage=31536000',
   ];
+  // <archive-stats:end>
 
   // Semantic role -> CSS custom property name
   const ROLE_COLORS = {
@@ -1448,7 +1484,7 @@
   }
 
   /**
-   * Real-world HTTP Archive fun facts (Dec 2026 mobile crawl sample, % of Cache-Control responses).
+   * Real-world HTTP Archive fun facts (mobile crawl sample, % of Cache-Control responses).
    */
   function getArchiveFact(tokens) {
     if (tokens.length === 0) return null;
@@ -1469,61 +1505,65 @@
     const normalizedSet = [...new Set(tokens.map((t) => (t.value !== null ? `${t.name}=${t.value}` : t.name)))].sort().join(',');
 
     if (normalizedSet === 'immutable,max-age=31536000,public') {
-      return 'The #1 most common Cache-Control header on the web, seen on 5.3% of responses.';
+      const isTop = REAL_WORLD_BANK[0] && canonicalHeaderKey(REAL_WORLD_BANK[0]) === 'immutable, max-age=31536000, public';
+      const pct = ARCHIVE_STATS.exact['immutable,max-age=31536000,public'];
+      return isTop
+        ? `The #1 most common Cache-Control header on the web, seen on ${pct}% of responses.`
+        : `One of the most common Cache-Control headers on the web, seen on ${pct}% of responses.`;
     }
     if (normalizedSet === 'must-revalidate,no-cache,no-store') {
-      return 'Seen on 7.8% of responses (counting spacing variants), mostly from legacy server defaults.';
+      return `Seen on ${ARCHIVE_STATS.exact['must-revalidate,no-cache,no-store']}% of responses (counting spacing variants), mostly from legacy server defaults.`;
     }
     if (normalizedSet === 'must-revalidate,no-cache') {
-      return 'Seen on 4.7% of responses across the web.';
+      return `Seen on ${ARCHIVE_STATS.exact['must-revalidate,no-cache']}% of responses across the web.`;
     }
     if (normalizedSet === 'no-cache') {
-      return '30.4% of responses include no-cache, and 3.0% send it on its own.';
+      return `${ARCHIVE_STATS.directives['no-cache']}% of responses include no-cache, and ${ARCHIVE_STATS.exact['no-cache']}% send it on its own.`;
     }
     if (normalizedSet === 'no-store') {
-      return '21.3% of responses include no-store, though only 0.9% send it cleanly by itself.';
+      return `${ARCHIVE_STATS.directives['no-store']}% of responses include no-store, though only ${ARCHIVE_STATS.exact['no-store']}% send it cleanly by itself.`;
     }
 
     // Notable legacy / TTL / directive easter eggs
     if (allNames.has('post-check') || allNames.has('pre-check')) {
-      return 'Still sent on 1.2% of web responses 25+ years after IE5, mostly from PHP\u2019s default session limiter.';
+      return `Still sent on ${ARCHIVE_STATS.directives['post-check']}% of web responses 25+ years after IE5, mostly from PHP\u2019s default session limiter.`;
     }
     const maxAge = secs('max-age');
     if (maxAge === 31557600) {
-      return '31,557,600 seconds is 1 Julian year (365.25 days), used on 0.8% of responses.';
+      return `31,557,600 seconds is 1 Julian year (365.25 days), used on ${ARCHIVE_STATS.maxAge[31557600]}% of responses.`;
     }
     if (maxAge === 315360000) {
-      return '10 years: a classic \u201ccache forever\u201d TTL sent on 1.7% of responses.';
+      return `10 years: a classic \u201ccache forever\u201d TTL sent on ${ARCHIVE_STATS.maxAge[315360000]}% of responses.`;
     }
     if (has('stale-while-revalidate')) {
-      return 'stale-while-revalidate appears on 3.0% of responses across the web.';
+      return `stale-while-revalidate appears on ${ARCHIVE_STATS.directives['stale-while-revalidate']}% of responses across the web.`;
     }
     if (has('stale-if-error')) {
-      return 'stale-if-error appears on 1.3% of responses across the web.';
+      return `stale-if-error appears on ${ARCHIVE_STATS.directives['stale-if-error']}% of responses across the web.`;
     }
     if (maxAge === 31536000) {
-      return 'A 1-year max-age is the web\u2019s favorite long-term TTL, used on 18.5% of responses.';
+      return `A 1-year max-age is the web\u2019s favorite long-term TTL, used on ${ARCHIVE_STATS.maxAge[31536000]}% of responses.`;
     }
     if (has('immutable')) {
-      return 'immutable appears on 11.1% of responses across the web.';
+      return `immutable appears on ${ARCHIVE_STATS.directives.immutable}% of responses across the web.`;
     }
     if (has('s-maxage')) {
-      return 's-maxage appears on 4.4% of responses across the web.';
+      return `s-maxage appears on ${ARCHIVE_STATS.directives['s-maxage']}% of responses across the web.`;
     }
     if (maxAge === 2592000) {
-      return 'A 30-day max-age appears on 5.9% of responses.';
+      return `A 30-day max-age appears on ${ARCHIVE_STATS.maxAge[2592000]}% of responses.`;
     }
     if (maxAge === 86400) {
-      return 'A 1-day max-age appears on 5.3% of responses.';
+      return `A 1-day max-age appears on ${ARCHIVE_STATS.maxAge[86400]}% of responses.`;
     }
     if (maxAge === 604800) {
-      return 'A 7-day max-age appears on 3.6% of responses.';
+      return `A 7-day max-age appears on ${ARCHIVE_STATS.maxAge[604800]}% of responses.`;
     }
     if (maxAge === 3600) {
-      return 'A 1-hour max-age appears on 2.9% of responses.';
+      return `A 1-hour max-age appears on ${ARCHIVE_STATS.maxAge[3600]}% of responses.`;
     }
     if (maxAge === 0) {
-      return 'max-age=0 appears on 10.7% of responses.';
+      return `max-age=0 appears on ${ARCHIVE_STATS.maxAge[0]}% of responses.`;
     }
 
     return null;
@@ -1583,6 +1623,7 @@
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
       DEFAULT_HEADER,
+      ARCHIVE_STATS,
       REAL_WORLD_BANK,
       DICE_PIPS,
       KNOWN_DIRECTIVES,
@@ -2056,7 +2097,7 @@
         link.href = 'https://httparchive.org';
         link.rel = 'noopener';
         link.textContent = 'HTTP Archive';
-        src.append(link, ', Dec 2026)');
+        src.append(link, `, ${ARCHIVE_STATS.label})`);
         synthesisFactEl.appendChild(src);
         synthesisFactEl.hidden = false;
       } else {

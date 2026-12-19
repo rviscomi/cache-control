@@ -4,7 +4,9 @@
 .assetsignore
 .impeccable
 .wrangler
+data
 node_modules
+scripts
 worker
 AGENTS.md
 DESIGN.md

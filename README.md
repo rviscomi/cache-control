@@ -43,6 +43,35 @@ Requires Node.js (uses the built-in `node:test` runner):
 npm test
 ```
 
+## Updating HTTP Archive stats
+
+The contextual `Fact:` lines and the `Random` button's 100-entry `REAL_WORLD_BANK` are powered by HTTP Archive data stored in `data/archive-stats.json` and embedded into `app.js` and `index.html` (preserving the zero-build-step runtime).
+
+### Local commands
+
+Requires the `bq` CLI authenticated with access to BigQuery (`--project_id=httparchive` by default):
+
+```sh
+# Check if a newer HTTP Archive crawl is available (free)
+npm run stats:check
+
+# Validate SQL and print projected bytes/USD cost without writing (free)
+npm run stats:dry-run
+
+# Fetch the latest sample crawl (~1.1 GB, < $0.01) and update data/archive-stats.json, app.js, and index.html
+npm run stats:update
+```
+
+By default, `scripts/update-archive-stats.mjs` queries `httparchive.sample_data.requests_10k` (10,000 random mobile root pages, ~1.1 GB per run). Pass `--source crawl --max-rank 100000 --dry-run` to estimate a larger slice of `httparchive.crawl.requests`.
+
+### Automated monthly process
+
+`.github/workflows/update-archive-stats.yml` runs on the 15th of each month (after the monthly HTTP Archive crawl publishes) and supports manual `workflow_dispatch` runs. When a new crawl date is detected, it runs a dry-run estimate, refreshes the stats, runs `npm test`, and opens a pull request for review.
+
+To enable the workflow in GitHub:
+1. Configure repository secrets `GCP_WORKLOAD_IDENTITY_PROVIDER` and `GCP_SERVICE_ACCOUNT` for a service account with BigQuery Job User access.
+2. Optionally set repository variables `GCP_BILLING_PROJECT` (defaults to `httparchive`) and `BQ_MAX_BYTES_BILLED` (defaults to `2000000000` for `sample`).
+
 ## Project files
 
 - `index.html`: Page shell, pre-rendered default state, and Open Graph tags
@@ -53,3 +82,7 @@ npm test
 - `worker/og.js`: Dynamic `1200x630` PNG renderer (Satori + resvg-wasm) with adaptive bracket/wrapped layouts
 - `worker/meta.mjs` & `worker/meta.test.mjs`: Dynamic metadata builders and unit tests
 - `wrangler.jsonc` & `.assetsignore`: Cloudflare Workers and Static Assets configuration
+- `data/archive-stats.json`: Canonical snapshot of the current HTTP Archive stats
+- `scripts/cache-control-stats.sql`: Parameterized BigQuery SQL query
+- `scripts/update-archive-stats.mjs`: Updater script (`--check`, `--dry-run`, `--from-json`, `--source`)
+- `.github/workflows/update-archive-stats.yml`: Monthly GitHub Actions PR workflow
