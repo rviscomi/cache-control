@@ -20,9 +20,9 @@ import {
   synthesizeSetCookie,
   buildCookieMatrix,
 } from './lib/set-cookie.mjs';
-import { GENERIC_ROLES, analyzeCompanionHeader } from './lib/companions.mjs';
-import { CSP_ROLES, analyzeCspHeader } from './lib/csp.mjs';
-import { HSTS_ROLES, analyzeHstsHeader } from './lib/hsts.mjs';
+import { GENERIC_ROLES, COMPANION_BANKS, analyzeCompanionHeader } from './lib/companions.mjs';
+import { CSP_ROLES, CSP_BANK, analyzeCspHeader } from './lib/csp.mjs';
+import { HSTS_ROLES, HSTS_BANK, analyzeHstsHeader } from './lib/hsts.mjs';
 import { analyzeResponseInterplay } from './lib/interplay.mjs';
 import { redactHeaderEntries } from './lib/redact.mjs';
 import { tokenizeInlineDirectives } from './lib/rich-text.mjs';
@@ -68,29 +68,11 @@ const CSP_PRESETS = [
   { label: 'Unsafe legacy', value: "default-src *; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'" },
 ];
 
-const CSP_BANK = [
-  "default-src 'self'; script-src 'self' 'report-sample'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'",
-  "script-src 'nonce-r4nd0m' 'strict-dynamic' 'report-sample'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; report-to main-endpoint",
-  "default-src 'self' https:; img-src 'self' data: https:; upgrade-insecure-requests",
-  "default-src *; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'",
-  "default-src 'none'; script-src 'self' 'report-sample'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
-  "default-src 'self'; frame-ancestors 'self' https://partner.example; report-to csp-endpoint",
-];
-
 const HSTS_PRESETS = [
   { label: 'Preload (2y)', value: 'max-age=63072000; includeSubDomains; preload' },
   { label: '1 year', value: 'max-age=31536000; includeSubDomains' },
   { label: 'Short test', value: 'max-age=300' },
   { label: 'Disable', value: 'max-age=0' },
-];
-
-const HSTS_BANK = [
-  'max-age=63072000; includeSubDomains; preload',
-  'max-age=31536000; includeSubDomains',
-  'max-age=31536000',
-  'max-age=86400; includeSubDomains',
-  'max-age=300',
-  'max-age=0',
 ];
 
 const HEADER_DEFAULTS = {
@@ -212,6 +194,9 @@ const randomPickers = {
   'set-cookie': CC.createRandomHeaderPicker(SET_COOKIE_BANK),
   'content-security-policy': CC.createRandomHeaderPicker(CSP_BANK),
   'strict-transport-security': CC.createRandomHeaderPicker(HSTS_BANK),
+  ...Object.fromEntries(
+    Object.entries(COMPANION_BANKS).map(([name, bank]) => [name, CC.createRandomHeaderPicker(bank)])
+  ),
 };
 
 function getRandomPickerForHeader(headerName) {
@@ -222,7 +207,8 @@ function getRandomPickerForHeader(headerName) {
     return randomPickers['content-security-policy'];
   }
   if (lower === 'strict-transport-security') return randomPickers['strict-transport-security'];
-  return null;
+  const baseName = lower.endsWith('-report-only') ? lower.slice(0, -'-report-only'.length) : lower;
+  return randomPickers[lower] || randomPickers[baseName] || null;
 }
 
 // Scoped undo/redo history per entry.id
