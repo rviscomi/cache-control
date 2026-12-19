@@ -136,7 +136,6 @@ const pageEl = document.querySelector('.page');
 const mainEl = document.getElementById('main');
 const explainerEl = document.querySelector('.explainer');
 const brandNameEl = document.getElementById('brand-name');
-const brandLinkEl = document.getElementById('brand-link');
 const headerSwitcherEl = document.getElementById('header-switcher');
 const rawBtnEl = document.getElementById('raw-btn');
 const rawBtnLabelEl = document.getElementById('raw-btn-label');
@@ -1591,24 +1590,6 @@ if (diceIconEl) {
     }
   });
 }
-
-brandLinkEl.addEventListener('click', (e) => {
-  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-  e.preventDefault();
-  if (state.mode === 'multi') {
-    const first = state.entries[0];
-    if (first) {
-      state.activeGroup = first.group;
-      state.activeEntryId = first.id;
-      renderActive({ syncUrl: true, historyMode: 'push' });
-      announce(`Focused first header (${first.canonicalName}). Use Exit to leave multi-header response.`);
-    }
-    return;
-  }
-  const entry = getActiveEntry();
-  const target = HEADER_DEFAULTS[entry.name] ? entry.name : 'cache-control';
-  switchToSingleHeader(target, HEADER_DEFAULTS[target], { historyMode: 'push' });
-});
 
 // Inline editor events (including smart multi-line paste!)
 headerInputEl.addEventListener('compositionstart', () => { isComposing = true; });
