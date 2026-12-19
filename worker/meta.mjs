@@ -7,12 +7,17 @@ import {
   synthesizeSetCookie,
 } from "../lib/set-cookie.mjs";
 import { analyzeCompanionHeader } from "../lib/companions.mjs";
-import { redactSetCookieHeader } from "../lib/redact.mjs";
+import { redactHeaderValue } from "../lib/redact.mjs";
 
 const { DEFAULT_HEADER, parseHeader, markDiagnostics, synthesize } = app;
 
 export const ORIGIN = "https://headers.rviscomi.dev";
 export const MAX_HEADER_INPUT_LEN = 512;
+
+export const HEADER_ALIASES = Object.freeze({
+  "csp": "content-security-policy",
+  "hsts": "strict-transport-security",
+});
 
 export const PATH_TO_HEADER = Object.freeze({
   "/cache-control": "cache-control",
@@ -25,9 +30,16 @@ export const PATH_TO_HEADER = Object.freeze({
 export const HEADER_DEFAULTS = Object.freeze({
   "cache-control": DEFAULT_HEADER,
   "set-cookie": DEFAULT_SET_COOKIE,
+  "cookie": DEFAULT_SET_COOKIE,
   "content-security-policy": "default-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'",
   "strict-transport-security": "max-age=63072000; includeSubDomains; preload",
 });
+
+export function resolveHeaderName(rawHeaderName) {
+  const lower = clampInput(rawHeaderName).toLowerCase();
+  if (!lower) return "cache-control";
+  return HEADER_ALIASES[lower] || lower;
+}
 
 export function clampInput(raw) {
   if (typeof raw !== "string") return "";
@@ -40,9 +52,9 @@ export function truncate(str, max) {
 }
 
 export function analyzeForMeta(rawValue, headerName = "cache-control") {
-  const lower = String(headerName || "cache-control").toLowerCase();
+  const lower = resolveHeaderName(headerName);
   const canonical = canonicalHeaderName(lower);
-  const safeValue = lower === "set-cookie" ? redactSetCookieHeader(rawValue).value : rawValue;
+  const safeValue = redactHeaderValue(lower, rawValue).value;
 
   if (lower === "cache-control" || lower === "cdn-cache-control" || lower === "cloudflare-cdn-cache-control") {
     const { segments, tokens } = parseHeader(safeValue);
@@ -63,11 +75,11 @@ export function analyzeForMeta(rawValue, headerName = "cache-control") {
 }
 
 export function buildMetaForHeader(rawValue, headerName = "cache-control") {
-  const lower = String(headerName || "cache-control").toLowerCase();
+  const lower = resolveHeaderName(headerName);
   const { canonical, safeValue, synthesis } = analyzeForMeta(rawValue, lower);
 
   const titleHeader = truncate(safeValue, 58);
-  const title = `${canonical}: ${titleHeader}`;
+  const title = titleHeader ? `${canonical}: ${titleHeader}` : canonical;
   const description = truncate(synthesis.summary, 180);
   const encoded = encodeURIComponent(safeValue);
 
@@ -84,10 +96,10 @@ export function buildMetaForHeader(rawValue, headerName = "cache-control") {
     ? `${ORIGIN}/?h=${encodeURIComponent(lower)}&v=${encoded}`
     : `${ORIGIN}${routePath}?v=${encoded}`;
   const imageUrl = `${ORIGIN}/og.png?${hParam}v=${encoded}`;
-  const imageAlt = truncate(
-    `Diagram breaking down ${canonical}: ${safeValue}. ${synthesis.summary}`,
-    220
-  );
+  const altPrefix = safeValue
+    ? `Diagram breaking down ${canonical}: ${safeValue}.`
+    : `Diagram breaking down ${canonical}.`;
+  const imageAlt = truncate(`${altPrefix} ${synthesis.summary}`.trim(), 220);
 
   return { title, description, pageUrl, imageUrl, imageAlt };
 }

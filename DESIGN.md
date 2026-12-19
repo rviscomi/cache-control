@@ -1,8 +1,8 @@
-# Design System: Cache-Control Explainer
+# Design System: HTTP Headers Explainer
 
 ## Visual World
 
-**Typographic Syntax Plate**, inspired by Reed–Kellogg sentence diagrams and Massimo Vignelli editorial monographs. The HTTP `Cache-Control` header string itself is the entire diagram: monumental, centered, live-editable, color-coded by directive semantics, and annotated directly underneath on an archival paper sheet with zero cards, zero shadows, and whisper-quiet chrome.
+**Typographic Syntax Plate**, inspired by Reed-Kellogg sentence diagrams and Massimo Vignelli editorial monographs. The HTTP header value itself (`Cache-Control`, `Set-Cookie`, `Content-Security-Policy`, `Strict-Transport-Security`, and companion response headers) is the entire diagram: monumental, centered, live-editable, color-coded by directive semantics, and annotated directly underneath on an archival paper sheet with zero cards, zero shadows, and whisper-quiet chrome.
 
 - **Approved Comp:** `.impeccable/mocks/comp-2.png` (seed key `9b62b487`)
 - **Visitor Mode:** `read`
@@ -33,15 +33,16 @@ Supports both light and dark color schemes via `color-scheme: light dark` and CS
 
 ## Component Grammar & Responsive Behavior
 
-- **Top Bar:** Monospace `Cache-Control:` reset link on left; hairline-bordered `Key` and `Copy link` icon buttons (`1px solid var(--ink-subtle)`, `6px` radius) on right.
-- **Key Popover (`#color-key`):** Native `popover="auto"` implicitly anchored to `#key-btn` via `position-area: block-end span-inline-start` + `position-try-fallbacks`, documenting the 5 color roles plus amber wavy (warning) and vermilion wavy (error) underlines.
-- **Copy Link (`#copy-link-btn`):** Declarative Invoker Command (`command="--copy-link" commandfor="header-input"`) with a `CommandEvent` fallback and an external `role="status"` confirmation bubble (`.copy-tip`) using `\u200B` for zero-shift VoiceOver repeat announcements.
+- **Top Bar:** Monospace active header reset link on left paired with a subtle header switcher popover (`#header-switcher`); hairline-bordered `Paste block` (or `Edit raw` in multi-header mode), `Key`, and `Copy link` icon buttons (`1px solid var(--ink-subtle)`, `6px` radius) on right.
+- **Multi-Header Bar (`#multi-bar`):** Shown when inspecting a pasted `curl -I` or DevTools response block. Provides WAI-ARIA group tabs with severity dots, a quiet `Exit` button, cross-header interplay callouts, an in-group pager, and compact sibling header chips for direct jumping.
+- **Key Popover (`#color-key`):** Native `popover="auto"` implicitly anchored to `#key-btn` via `position-area: block-end span-inline-start` + `position-try-fallbacks`, documenting the active header family's color roles plus amber wavy (warning) and vermilion wavy (error) underlines.
+- **Copy Link (`#copy-link-btn`):** Declarative Invoker Command (`command="--copy-link" commandfor="header-input"`) with a `CommandEvent` fallback, automatic redaction for cookies and sensitive auth headers, and an external `role="status"` confirmation bubble (`.copy-tip`) using `\u200B` for zero-shift VoiceOver repeat announcements.
 - **Live Editable Header:** Top-anchored so typing never shifts vertical position; `<div contenteditable="plaintext-only">` with inline color-coded token `<span>`s, custom undo/redo history, and native `:focus-visible` focus ring.
 - **Desktop Inline Brackets (`data-mode="brackets"`, ≥760px single-line ≤5 directives):** Live-measured inline SVG U-brackets (`1.25px` stroke) with stair-stepped vertical stems, orthogonal collision jogs, and `3.1px` terminal dots dropping to unboxed flush-left annotations.
 - **Mobile / Wrapped / Long-Header Ledger (`data-mode="ledger"`):** Statelessly and reversibly switches below `760px` or when headers wrap/exceed 5 directives into color-underlined wrapping tokens paired with a dot-anchored vertical editorial ledger.
 - **Synthesis Block:** Centered `44px × 1px` hairline rule above a plain-English summary (explaining both freshness and post-expiry behavior), an optional `Best for` resource-type / URL-strategy line for well-defined caching archetypes, and **at most one** secondary line: either an actionable `Note:` (with color-matched `<code>` directives) or a contextual `Fact:` from the Dec 2026 HTTP Archive crawl.
-- **Lifecycle Timeline (`#timeline`):** Shown only when positive TTLs exist; hairline `3px` logarithmic segments (`Fresh`, `Stale grace`, `On error`, `Revalidate`), automatic dual `Browser` / `CDN` tracks when `s-maxage` differs from `max-age`, and bidirectional hover sync.
-- **Footer:** Understated text-only presets (`Immutable`, `CDN + SWR`, `Private`, `No store`, `Legacy bloat`) + hairline divider + `Random` dice button (100-entry shuffled HTTP Archive bank), above a quiet `Built by Rick Viscomi` link (`rviscomi.dev`).
+- **Lifecycle Timeline (`#timeline`) & Cookie Matrix (`#cookie-matrix`):** Shown for `Cache-Control` headers with positive TTLs (`Fresh`, `Stale grace`, `On error`, `Revalidate`, dual `Browser` / `CDN` tracks when `s-maxage` differs from `max-age`) or `Set-Cookie` headers (access and delivery summary), with bidirectional hover sync.
+- **Footer:** Understated text-only presets tailored to the active header family + hairline divider + `Random` dice button when an example bank exists, above a quiet `Built by Rick Viscomi` link (`rviscomi.dev`).
 
 ## Accessibility & Browser Surfaces
 

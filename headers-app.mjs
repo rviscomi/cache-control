@@ -23,7 +23,7 @@ import {
 import { GENERIC_ROLES, analyzeCompanionHeader } from './lib/companions.mjs';
 import { CSP_ROLES, analyzeCspHeader } from './lib/csp.mjs';
 import { analyzeResponseInterplay } from './lib/interplay.mjs';
-import { redactSetCookieHeader, redactHeaderEntries } from './lib/redact.mjs';
+import { redactHeaderEntries } from './lib/redact.mjs';
 
 const CC = window.__CACHE_CONTROL__;
 if (!CC) {
@@ -142,12 +142,14 @@ const keyRolesListEl = document.getElementById('key-roles-list');
 
 const multiBarEl = document.getElementById('multi-bar');
 const groupTabsEl = document.getElementById('group-tabs');
+const multiExitBtnEl = document.getElementById('multi-exit-btn');
 const interplayBannerEl = document.getElementById('interplay-banner');
 const headerPagerEl = document.getElementById('header-pager');
 const pagerPrevEl = document.getElementById('pager-prev');
 const pagerNextEl = document.getElementById('pager-next');
 const pagerCurrentEl = document.getElementById('pager-current');
 const pagerCountEl = document.getElementById('pager-count');
+const pagerSiblingsEl = document.getElementById('pager-siblings');
 
 const headerEditorEl = document.getElementById('header-editor');
 const headerInputLabelEl = document.getElementById('header-input-label');
@@ -175,6 +177,7 @@ const rawDialogInputEl = document.getElementById('raw-dialog-input');
 const rawDialogCloseEl = document.getElementById('raw-dialog-close');
 const rawDialogCancelEl = document.getElementById('raw-dialog-cancel');
 const rawDialogSampleEl = document.getElementById('raw-dialog-sample');
+const rawDialogErrorEl = document.getElementById('raw-dialog-error');
 const liveAnnouncerEl = document.getElementById('live-announcer');
 
 // TODO(baseline/contenteditable-plaintextonly): Remove isContentEditable fallback and formatting keydown guard.
@@ -221,12 +224,23 @@ function getRandomPickerForHeader(headerName) {
   return null;
 }
 
-// Undo/redo history for active header value
+// Scoped undo/redo history per entry.id
 const MAX_HISTORY = 100;
 const HISTORY_COALESCE_MS = 400;
-const undoStack = [];
-const redoStack = [];
-let lastCoalescedAt = 0;
+const historyByEntry = new Map();
+
+function getEntryHistory(entryId) {
+  let h = historyByEntry.get(entryId);
+  if (!h) {
+    h = { undoStack: [], redoStack: [], lastCoalescedAt: 0 };
+    historyByEntry.set(entryId, h);
+  }
+  return h;
+}
+
+function clearHistory() {
+  historyByEntry.clear();
+}
 
 function getActiveEntry() {
   return state.entries.find((e) => e.id === state.activeEntryId) || state.entries[0];
@@ -301,30 +315,27 @@ function selectAllHeader() {
 function recordHistory(value, selection, { coalesce = false } = {}) {
   const now = Date.now();
   const entry = getActiveEntry();
-  const top = undoStack[undoStack.length - 1];
-  if (top && top.entryId === entry.id && top.value === value) {
+  const h = getEntryHistory(entry.id);
+  const top = h.undoStack[h.undoStack.length - 1];
+  if (top && top.value === value) {
     if (selection) top.selection = selection;
     return;
   }
-  if (coalesce && undoStack.length > 1 && top.entryId === entry.id && (now - lastCoalescedAt) < HISTORY_COALESCE_MS) {
-    undoStack[undoStack.length - 1] = { entryId: entry.id, value, selection };
-    lastCoalescedAt = now;
-    redoStack.length = 0;
+  if (coalesce && h.undoStack.length > 1 && (now - h.lastCoalescedAt) < HISTORY_COALESCE_MS) {
+    h.undoStack[h.undoStack.length - 1] = { value, selection };
+    h.lastCoalescedAt = now;
+    h.redoStack.length = 0;
     return;
   }
-  undoStack.push({ entryId: entry.id, value, selection });
-  if (undoStack.length > MAX_HISTORY) undoStack.shift();
-  lastCoalescedAt = coalesce ? now : 0;
-  redoStack.length = 0;
+  h.undoStack.push({ value, selection });
+  if (h.undoStack.length > MAX_HISTORY) h.undoStack.shift();
+  h.lastCoalescedAt = coalesce ? now : 0;
+  h.redoStack.length = 0;
 }
 
 function applyHistoryEntry(hist) {
-  const target = state.entries.find((e) => e.id === hist.entryId);
-  if (target) {
-    state.activeEntryId = target.id;
-    state.activeGroup = target.group;
-    target.value = hist.value;
-  }
+  const entry = getActiveEntry();
+  entry.value = hist.value;
   renderActive({ syncUrl: true, preserveSelection: false });
   if (document.activeElement === headerInputEl) {
     const pos = hist.selection || { anchor: hist.value.length, focus: hist.value.length };
@@ -333,16 +344,20 @@ function applyHistoryEntry(hist) {
 }
 
 function undoHistory() {
-  if (undoStack.length <= 1) return false;
-  redoStack.push(undoStack.pop());
-  applyHistoryEntry(undoStack[undoStack.length - 1]);
+  const entry = getActiveEntry();
+  const h = getEntryHistory(entry.id);
+  if (h.undoStack.length <= 1) return false;
+  h.redoStack.push(h.undoStack.pop());
+  applyHistoryEntry(h.undoStack[h.undoStack.length - 1]);
   return true;
 }
 
 function redoHistory() {
-  if (redoStack.length === 0) return false;
-  const next = redoStack.pop();
-  undoStack.push(next);
+  const entry = getActiveEntry();
+  const h = getEntryHistory(entry.id);
+  if (h.redoStack.length === 0) return false;
+  const next = h.redoStack.pop();
+  h.undoStack.push(next);
   applyHistoryEntry(next);
   return true;
 }
@@ -418,8 +433,8 @@ function analyzeEntry(entry) {
 
 function getEntrySeverity(entry) {
   const analysis = analyzeEntry(entry);
-  if (analysis.tokens.some((t) => t.invalid)) return 'error';
-  if (analysis.tokens.some((t) => t.warn)) return 'warning';
+  if (analysis.tokens.some((t) => t.invalid || t.diagnostic === 'error')) return 'error';
+  if (analysis.tokens.some((t) => t.warn || t.diagnostic === 'warning')) return 'warning';
   return null;
 }
 
@@ -480,13 +495,33 @@ function renderPresetsForHeader(entry) {
     return;
   }
 
-  // Other companion headers: offer quick switch presets back to key headers + multi-header demo
+  // In multi-header mode, avoid destructive single-header links on companion headers
+  const frag = document.createDocumentFragment();
+  if (state.mode === 'multi') {
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'preset-btn';
+    editBtn.dataset.switchAction = 'open-raw';
+    editBtn.textContent = 'Edit raw block';
+    frag.append(editBtn);
+
+    const exitBtn = document.createElement('button');
+    exitBtn.type = 'button';
+    exitBtn.className = 'preset-btn';
+    exitBtn.dataset.switchAction = 'exit-multi';
+    exitBtn.textContent = 'Exit multi-header view';
+    frag.append(exitBtn);
+
+    presetsEl.replaceChildren(frag);
+    return;
+  }
+
+  // Single-header companion view: clearly labeled links to featured headers + multi-header demo
   const quickLinks = [
-    { label: 'Cache-Control', switchHeader: 'cache-control' },
-    { label: 'Set-Cookie', switchHeader: 'set-cookie' },
+    { label: 'Inspect Cache-Control', switchHeader: 'cache-control' },
+    { label: 'Inspect Set-Cookie', switchHeader: 'set-cookie' },
     { label: 'Multi-header demo', action: 'multi-sample' },
   ];
-  const frag = document.createDocumentFragment();
   for (const q of quickLinks) {
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -499,10 +534,21 @@ function renderPresetsForHeader(entry) {
   presetsEl.replaceChildren(frag);
 }
 
+function getEntryDisplayLabel(entry, groupEntries) {
+  if (entry.name === 'set-cookie' && groupEntries.filter((e) => e.name === 'set-cookie').length > 1) {
+    const parsed = parseSetCookieHeader(entry.value);
+    const pair = parsed.tokens.find((t) => t.kind === 'pair');
+    if (pair && pair.name) return `Set-Cookie (${pair.name})`;
+  }
+  return entry.canonicalName;
+}
+
 function renderMultiHeaderBar() {
   if (state.mode !== 'multi') {
     multiBarEl.hidden = true;
     rawBtnLabelEl.textContent = 'Paste block';
+    explainerEl.removeAttribute('role');
+    explainerEl.removeAttribute('aria-labelledby');
     return;
   }
 
@@ -515,9 +561,19 @@ function renderMultiHeaderBar() {
     state.activeGroup = populatedGroups[0].id;
   }
 
-  // Group tabs
-  const tabFrag = document.createDocumentFragment();
-  for (const g of populatedGroups) {
+  // Update WAI-ARIA tabpanel wiring on active explainer panel
+  explainerEl.setAttribute('role', 'tabpanel');
+  explainerEl.setAttribute('aria-labelledby', `group-tab-${state.activeGroup}`);
+
+  // Update group tabs in place so focused tab button is never destroyed
+  const existingTabs = new Map();
+  for (const el of groupTabsEl.querySelectorAll('.group-tab[data-group]')) {
+    existingTabs.set(el.dataset.group, el);
+  }
+
+  const keepIds = new Set();
+  populatedGroups.forEach((g, idx) => {
+    keepIds.add(g.id);
     const groupEntries = getEntriesInGroup(g.id);
     const groupFindings = interplay.byGroup[g.id] || [];
     let sev = null;
@@ -527,29 +583,45 @@ function renderMultiHeaderBar() {
       sev = 'warning';
     }
 
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'group-tab';
-    btn.setAttribute('role', 'tab');
-    btn.setAttribute('aria-selected', String(g.id === state.activeGroup));
-    btn.dataset.group = g.id;
-    btn.append(document.createTextNode(g.label));
+    const isSelected = g.id === state.activeGroup;
+    let btn = existingTabs.get(g.id);
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'group-tab';
+      btn.id = `group-tab-${g.id}`;
+      btn.setAttribute('role', 'tab');
+      btn.setAttribute('aria-controls', 'header-panel');
+      btn.dataset.group = g.id;
+    }
 
+    btn.setAttribute('aria-selected', String(isSelected));
+    btn.tabIndex = isSelected ? 0 : -1;
+
+    const labelText = document.createTextNode(g.label);
     const countSpan = document.createElement('span');
     countSpan.className = 'group-count';
     countSpan.textContent = `(${groupEntries.length})`;
-    btn.append(countSpan);
+    const nodes = [labelText, countSpan];
 
     if (sev) {
       const dot = document.createElement('span');
       dot.className = 'group-dot';
       dot.dataset.severity = sev;
       dot.setAttribute('aria-label', sev === 'error' ? 'has errors' : 'has warnings');
-      btn.append(dot);
+      nodes.push(dot);
     }
-    tabFrag.append(btn);
+    btn.replaceChildren(...nodes);
+
+    const currentAtIdx = groupTabsEl.children[idx];
+    if (currentAtIdx !== btn) {
+      groupTabsEl.insertBefore(btn, currentAtIdx || null);
+    }
+  });
+
+  for (const [id, el] of existingTabs.entries()) {
+    if (!keepIds.has(id)) el.remove();
   }
-  groupTabsEl.replaceChildren(tabFrag);
 
   // Interplay banner for active group
   const activeFindings = interplay.byGroup[state.activeGroup] || [];
@@ -578,7 +650,7 @@ function renderMultiHeaderBar() {
     interplayBannerEl.replaceChildren();
   }
 
-  // Minimal typographic pager inside active group (no second row of tabs)
+  // In-group header pager and clickable sibling chips
   const groupEntries = getEntriesInGroup(state.activeGroup);
   let activeIdx = groupEntries.findIndex((e) => e.id === state.activeEntryId);
   if (activeIdx === -1 && groupEntries.length > 0) {
@@ -588,26 +660,46 @@ function renderMultiHeaderBar() {
 
   if (groupEntries.length <= 1) {
     headerPagerEl.hidden = true;
+    pagerSiblingsEl.hidden = true;
+    pagerSiblingsEl.replaceChildren();
   } else {
     headerPagerEl.hidden = false;
     const activeEntry = groupEntries[activeIdx];
-    let label = activeEntry.canonicalName;
-    if (activeEntry.name === 'set-cookie' && groupEntries.filter((e) => e.name === 'set-cookie').length > 1) {
-      const parsed = parseSetCookieHeader(activeEntry.value);
-      const pair = parsed.tokens.find((t) => t.kind === 'pair');
-      if (pair && pair.name) label = `Set-Cookie (${pair.name})`;
-    }
+    const label = getEntryDisplayLabel(activeEntry, groupEntries);
     pagerCurrentEl.replaceChildren(document.createTextNode(label));
     const sev = getEntrySeverity(activeEntry);
     if (sev) {
       const dot = document.createElement('span');
       dot.className = 'group-dot';
       dot.dataset.severity = sev;
+      dot.setAttribute('aria-label', sev === 'error' ? 'has errors' : 'has warnings');
       pagerCurrentEl.append(dot);
     }
-    pagerPrevEl.disabled = activeIdx <= 0;
-    pagerNextEl.disabled = activeIdx >= groupEntries.length - 1;
+    pagerPrevEl.setAttribute('aria-disabled', String(activeIdx <= 0));
+    pagerNextEl.setAttribute('aria-disabled', String(activeIdx >= groupEntries.length - 1));
     pagerCountEl.textContent = `${activeIdx + 1} / ${groupEntries.length}`;
+
+    // Compact sibling header chips for direct jumping
+    pagerSiblingsEl.hidden = false;
+    const sibFrag = document.createDocumentFragment();
+    for (const item of groupEntries) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'pager-sibling-btn';
+      chip.dataset.entryId = item.id;
+      chip.setAttribute('aria-current', String(item.id === state.activeEntryId));
+      chip.textContent = getEntryDisplayLabel(item, groupEntries);
+      const itemSev = getEntrySeverity(item);
+      if (itemSev) {
+        const dot = document.createElement('span');
+        dot.className = 'group-dot';
+        dot.dataset.severity = itemSev;
+        dot.setAttribute('aria-label', itemSev === 'error' ? 'has errors' : 'has warnings');
+        chip.append(dot);
+      }
+      sibFrag.append(chip);
+    }
+    pagerSiblingsEl.replaceChildren(sibFrag);
   }
 }
 
@@ -696,8 +788,9 @@ function renderTimeline(tracks) {
       const li = document.createElement('li');
       li.className = 'timeline-seg';
       li.dataset.kind = seg.kind;
-      if (seg.tokenIndex !== null && seg.tokenIndex !== undefined) {
-        li.dataset.index = String(seg.tokenIndex);
+      const tokenIdx = seg.index ?? seg.tokenIndex;
+      if (tokenIdx !== null && tokenIdx !== undefined) {
+        li.dataset.index = String(tokenIdx);
       }
       li.style.flex = `${seg.weight.toFixed(2)} 1 0%`;
       li.style.setProperty('--seg-start', `${seg.startPct.toFixed(2)}%`);
@@ -763,7 +856,34 @@ function renderCookieMatrix(rows) {
   cookieMatrixListEl.replaceChildren(frag);
 }
 
-function renderSynthesis(synthesis) {
+const INLINE_DIRECTIVE_RE = /\b(stale-while-revalidate|stale-if-error|must-revalidate|proxy-revalidate|must-understand|no-transform|no-store|no-cache|s-maxage|immutable|max-age|private|public)(?:=(\d+))?\b/g;
+
+function renderRichText(el, text, tokens, { colorByDirective = false } = {}) {
+  el.replaceChildren();
+  const str = String(text || '');
+  if (!colorByDirective) {
+    el.textContent = str;
+    return;
+  }
+  let lastIdx = 0;
+  for (const match of str.matchAll(INLINE_DIRECTIVE_RE)) {
+    const idx = match.index;
+    if (idx > lastIdx) {
+      el.append(document.createTextNode(str.slice(lastIdx, idx)));
+    }
+    const code = document.createElement('code');
+    code.className = 'inline-code';
+    code.dataset.role = CC.getInlineDirectiveRole(match[1], match[2], tokens);
+    code.textContent = match[0];
+    el.append(code);
+    lastIdx = idx + match[0].length;
+  }
+  if (lastIdx < str.length) {
+    el.append(document.createTextNode(str.slice(lastIdx)));
+  }
+}
+
+function renderSynthesis(synthesis, { family = 'other', tokens = [] } = {}) {
   synthesisTextEl.textContent = synthesis.summary || '';
 
   if (synthesis.bestFor) {
@@ -777,10 +897,12 @@ function renderSynthesis(synthesis) {
     synthesisUseEl.textContent = '';
   }
 
+  const isCC = family === 'cache-control';
   if (synthesis.note) {
     synthesisNoteEl.hidden = false;
     const noteText = synthesis.note.trim();
-    synthesisNoteEl.textContent = /^note:/i.test(noteText) ? noteText : `Note: ${noteText}`;
+    const formatted = /^note:/i.test(noteText) ? noteText : `Note: ${noteText}`;
+    renderRichText(synthesisNoteEl, formatted, tokens, { colorByDirective: isCC });
     synthesisFactEl.hidden = true;
   } else {
     synthesisNoteEl.hidden = true;
@@ -788,11 +910,10 @@ function renderSynthesis(synthesis) {
     if (synthesis.fact) {
       synthesisFactEl.hidden = false;
       synthesisFactEl.replaceChildren();
-      synthesisFactEl.append(document.createTextNode('Fact: '));
       if (typeof synthesis.fact === 'string') {
-        synthesisFactEl.append(document.createTextNode(synthesis.fact));
+        renderRichText(synthesisFactEl, `Fact: ${synthesis.fact}`, tokens, { colorByDirective: isCC });
       } else {
-        synthesisFactEl.append(document.createTextNode(synthesis.fact.text || ''));
+        renderRichText(synthesisFactEl, `Fact: ${synthesis.fact.text || ''}`, tokens, { colorByDirective: isCC });
         if (synthesis.fact.source) {
           const cite = document.createElement('cite');
           cite.className = 'synthesis-fact-source';
@@ -1010,12 +1131,9 @@ function buildShareUrl() {
   }
 
   const entry = getActiveEntry();
-  let val = entry.value.trim();
-  if (entry.name === 'set-cookie') {
-    const safe = redactSetCookieHeader(val);
-    val = safe.value;
-    redacted = safe.redacted;
-  }
+  const safeSingle = redactHeaderEntries([entry]);
+  const val = safeSingle.entries[0].value.trim();
+  redacted = safeSingle.redactedCount > 0;
 
   if (HEADER_TO_PATH[entry.name]) {
     url.pathname = HEADER_TO_PATH[entry.name];
@@ -1031,20 +1149,32 @@ function buildShareUrl() {
   return { url, redacted };
 }
 
-function syncUrl({ immediate = false } = {}) {
+function syncUrl({ immediate = false, historyMode = 'replace' } = {}) {
   clearTimeout(urlSyncTimer);
+  if (historyMode === 'none') return;
   const apply = () => {
     const { url } = buildShareUrl();
-    history.replaceState(null, '', url.toString());
+    const nextHref = url.toString();
+    if (nextHref === window.location.href) return;
+    if (historyMode === 'push') {
+      history.pushState(null, '', nextHref);
+    } else {
+      history.replaceState(null, '', nextHref);
+    }
   };
-  if (immediate) {
+  if (immediate || historyMode === 'push') {
     apply();
     return;
   }
   urlSyncTimer = setTimeout(apply, 120);
 }
 
-function renderActive({ syncUrl: shouldSync = false, immediateUrl = false, preserveSelection = false } = {}) {
+function renderActive({
+  syncUrl: shouldSync = false,
+  immediateUrl = false,
+  historyMode = 'replace',
+  preserveSelection = false,
+} = {}) {
   const entry = getActiveEntry();
   const savedSel = preserveSelection && document.activeElement === headerInputEl
     ? getSelectionOffsets(headerInputEl)
@@ -1060,6 +1190,10 @@ function renderActive({ syncUrl: shouldSync = false, immediateUrl = false, prese
   headerSwitcherEl.querySelectorAll('[data-switch-header]').forEach((btn) => {
     btn.setAttribute('aria-current', String(state.mode === 'single' && btn.dataset.switchHeader === entry.name));
   });
+  const multiSampleBtn = headerSwitcherEl.querySelector('[data-switch-action="multi-sample"]');
+  if (multiSampleBtn) {
+    multiSampleBtn.setAttribute('aria-current', String(state.mode === 'multi'));
+  }
 
   renderMultiHeaderBar();
 
@@ -1068,23 +1202,31 @@ function renderActive({ syncUrl: shouldSync = false, immediateUrl = false, prese
 
   renderKeyRoles(analysis.roles);
   renderTokensIntoInput(analysis.segments);
-  headerInputEl.setAttribute('aria-invalid', String(analysis.tokens.some((t) => t.invalid)));
+  headerInputEl.setAttribute(
+    'aria-invalid',
+    String(analysis.tokens.some((t) => t.invalid || t.diagnostic === 'error')),
+  );
 
   if (savedSel && document.activeElement === headerInputEl) {
     setSelectionOffsets(headerInputEl, savedSel.anchor, savedSel.focus);
   }
 
   renderAnnotations(analysis.tokens);
-  renderSynthesis(analysis.synthesis);
+  renderSynthesis(analysis.synthesis, { family: analysis.family, tokens: analysis.tokens });
   renderTimeline(analysis.timeline);
   renderCookieMatrix(analysis.cookieMatrix);
   renderPresetsForHeader(entry);
 
   scheduleLayout();
-  if (shouldSync) syncUrl({ immediate: immediateUrl });
+  if (shouldSync) syncUrl({ immediate: immediateUrl, historyMode });
 }
 
-function loadRawBlock(rawText, { syncUrl: shouldSync = true, group = null, index = 0 } = {}) {
+function loadRawBlock(rawText, {
+  syncUrl: shouldSync = true,
+  historyMode = 'push',
+  group = null,
+  index = 0,
+} = {}) {
   const current = getActiveEntry();
   const parsed = parseRawHttpHeaders(rawText, { defaultHeader: current ? current.name : 'cache-control' });
   state.mode = parsed.mode;
@@ -1100,11 +1242,12 @@ function loadRawBlock(rawText, { syncUrl: shouldSync = true, group = null, index
 
   state.activeGroup = targetGroup;
   state.activeEntryId = targetEntry.id;
+  clearHistory();
   recordHistory(targetEntry.value, { anchor: targetEntry.value.length, focus: targetEntry.value.length });
-  renderActive({ syncUrl: shouldSync });
+  renderActive({ syncUrl: shouldSync, immediateUrl: true, historyMode });
 }
 
-function switchToSingleHeader(headerName, valueOverride = null) {
+function switchToSingleHeader(headerName, valueOverride = null, { historyMode = 'push', syncUrl: shouldSync = true } = {}) {
   const lower = headerName.toLowerCase();
   const value = valueOverride !== null ? valueOverride : (HEADER_DEFAULTS[lower] || '');
   state.mode = 'single';
@@ -1118,12 +1261,22 @@ function switchToSingleHeader(headerName, valueOverride = null) {
   }];
   state.activeGroup = state.entries[0].group;
   state.activeEntryId = state.entries[0].id;
+  clearHistory();
   recordHistory(value, { anchor: value.length, focus: value.length });
-  renderActive({ syncUrl: true, immediateUrl: true });
+  renderActive({ syncUrl: shouldSync, immediateUrl: true, historyMode });
   announce(`Switched to ${canonicalHeaderName(lower)}.`);
 }
 
+function clearRawDialogError() {
+  if (!rawDialogErrorEl) return;
+  rawDialogErrorEl.hidden = true;
+  rawDialogErrorEl.textContent = '';
+  rawDialogInputEl.removeAttribute('aria-invalid');
+  rawDialogInputEl.removeAttribute('aria-describedby');
+}
+
 function openRawDialog() {
+  clearRawDialogError();
   rawDialogInputEl.value = serializeHttpHeaders(state.entries, state.statusLine);
   rawDialogEl.showModal();
   rawDialogInputEl.focus();
@@ -1137,9 +1290,26 @@ headerSwitcherEl.addEventListener('click', (e) => {
     try { headerSwitcherEl.hidePopover(); } catch {}
   }
   if (btn.dataset.switchHeader) {
-    switchToSingleHeader(btn.dataset.switchHeader);
+    const targetName = btn.dataset.switchHeader.toLowerCase();
+    // Preserve pasted multi-header block when selecting a header that already exists in it
+    if (state.mode === 'multi') {
+      const existing = state.entries.find((item) => item.name.toLowerCase() === targetName);
+      if (existing) {
+        state.activeGroup = existing.group;
+        state.activeEntryId = existing.id;
+        renderActive({ syncUrl: true, historyMode: 'push' });
+        announce(`Focused ${existing.canonicalName} in multi-header response.`);
+        return;
+      }
+    }
+    // Preserve custom edits when re-selecting the already-active header in single mode
+    if (state.mode === 'single' && getActiveEntry().name.toLowerCase() === targetName) {
+      announce(`${getActiveEntry().canonicalName} is already active.`);
+      return;
+    }
+    switchToSingleHeader(targetName);
   } else if (btn.dataset.switchAction === 'multi-sample') {
-    loadRawBlock(SAMPLE_MULTI_RESPONSE, { syncUrl: true });
+    loadRawBlock(SAMPLE_MULTI_RESPONSE, { syncUrl: true, historyMode: 'push' });
     announce('Loaded multi-header HTTP response example.');
   } else if (btn.dataset.switchAction === 'open-raw') {
     openRawDialog();
@@ -1152,16 +1322,30 @@ rawBtnEl.addEventListener('click', openRawDialog);
 // Raw dialog wiring (MWG light-dismiss-a-dialog)
 rawDialogCloseEl.addEventListener('click', () => rawDialogEl.close());
 rawDialogCancelEl.addEventListener('click', () => rawDialogEl.close());
+rawDialogInputEl.addEventListener('input', () => {
+  if (rawDialogInputEl.value.trim()) clearRawDialogError();
+});
 rawDialogSampleEl.addEventListener('click', () => {
+  clearRawDialogError();
   rawDialogInputEl.value = SAMPLE_MULTI_RESPONSE;
   rawDialogInputEl.focus();
 });
-rawDialogFormEl.addEventListener('submit', () => {
+rawDialogFormEl.addEventListener('submit', (e) => {
   const text = rawDialogInputEl.value.trim();
-  if (text) {
-    loadRawBlock(text, { syncUrl: true });
-    announce(`Parsed ${state.entries.length} HTTP header${state.entries.length === 1 ? '' : 's'}.`);
+  if (!text) {
+    e.preventDefault();
+    if (rawDialogErrorEl) {
+      rawDialogErrorEl.textContent = 'Paste at least one HTTP header line before inspecting.';
+      rawDialogErrorEl.hidden = false;
+      rawDialogInputEl.setAttribute('aria-invalid', 'true');
+      rawDialogInputEl.setAttribute('aria-describedby', 'raw-dialog-error');
+    }
+    rawDialogInputEl.focus();
+    return;
   }
+  clearRawDialogError();
+  loadRawBlock(text, { syncUrl: true, historyMode: 'push' });
+  announce(`Parsed ${state.entries.length} HTTP header${state.entries.length === 1 ? '' : 's'}.`);
 });
 
 // TODO(baseline/dialog-closedby): Remove manual backdrop click fallback once closedby="any" is Baseline Widely Available.
@@ -1177,16 +1361,49 @@ if (!('closedBy' in HTMLDialogElement.prototype)) {
   });
 }
 
-// Group tabs & minimal pager
-groupTabsEl.addEventListener('click', (e) => {
-  const tab = e.target.closest('.group-tab[data-group]');
-  if (!tab) return;
-  const groupId = tab.dataset.group;
+// Group tabs, WAI-ARIA roving tabindex, exit button, and in-group pager
+function selectGroupTab(groupId, { focusTab = false } = {}) {
   const entries = getEntriesInGroup(groupId);
   if (entries.length === 0) return;
   state.activeGroup = groupId;
   state.activeEntryId = entries[0].id;
-  renderActive({ syncUrl: true });
+  renderActive({ syncUrl: true, historyMode: 'push' });
+  const groupMeta = HEADER_GROUPS.find((g) => g.id === groupId);
+  const groupLabel = groupMeta ? groupMeta.label : groupId;
+  announce(`Switched to ${groupLabel} group (${entries.length} header${entries.length === 1 ? '' : 's'}). Showing ${entries[0].canonicalName}.`);
+  if (focusTab) {
+    const tabEl = document.getElementById(`group-tab-${groupId}`);
+    if (tabEl) tabEl.focus();
+  }
+}
+
+groupTabsEl.addEventListener('click', (e) => {
+  const tab = e.target.closest('.group-tab[data-group]');
+  if (!tab) return;
+  selectGroupTab(tab.dataset.group, { focusTab: false });
+});
+
+groupTabsEl.addEventListener('keydown', (e) => {
+  const tabs = Array.from(groupTabsEl.querySelectorAll('.group-tab[data-group]'));
+  if (tabs.length === 0) return;
+  const currentIdx = tabs.indexOf(e.target.closest('.group-tab[data-group]'));
+  if (currentIdx === -1) return;
+
+  let nextIdx = -1;
+  if (e.key === 'ArrowRight') nextIdx = (currentIdx + 1) % tabs.length;
+  else if (e.key === 'ArrowLeft') nextIdx = (currentIdx - 1 + tabs.length) % tabs.length;
+  else if (e.key === 'Home') nextIdx = 0;
+  else if (e.key === 'End') nextIdx = tabs.length - 1;
+  else return;
+
+  e.preventDefault();
+  selectGroupTab(tabs[nextIdx].dataset.group, { focusTab: true });
+});
+
+multiExitBtnEl?.addEventListener('click', () => {
+  const active = getActiveEntry();
+  const target = HEADER_DEFAULTS[active.name] ? active.name : 'cache-control';
+  switchToSingleHeader(target, active.name === target ? active.value : HEADER_DEFAULTS[target], { historyMode: 'push' });
 });
 
 function stepPager(delta) {
@@ -1196,30 +1413,60 @@ function stepPager(delta) {
   const nextIdx = idx + delta;
   if (nextIdx >= 0 && nextIdx < groupEntries.length) {
     state.activeEntryId = groupEntries[nextIdx].id;
-    renderActive({ syncUrl: true });
+    renderActive({ syncUrl: true, historyMode: 'push' });
+    const label = getEntryDisplayLabel(groupEntries[nextIdx], groupEntries);
+    announce(`Showing ${label}, ${nextIdx + 1} of ${groupEntries.length}.`);
   }
 }
 
-pagerPrevEl.addEventListener('click', () => stepPager(-1));
-pagerNextEl.addEventListener('click', () => stepPager(1));
+pagerPrevEl.addEventListener('click', () => {
+  if (pagerPrevEl.getAttribute('aria-disabled') === 'true') return;
+  stepPager(-1);
+});
+pagerNextEl.addEventListener('click', () => {
+  if (pagerNextEl.getAttribute('aria-disabled') === 'true') return;
+  stepPager(1);
+});
+
+pagerSiblingsEl?.addEventListener('click', (e) => {
+  const chip = e.target.closest('.pager-sibling-btn[data-entry-id]');
+  if (!chip) return;
+  const groupEntries = getEntriesInGroup(state.activeGroup);
+  const idx = groupEntries.findIndex((item) => item.id === chip.dataset.entryId);
+  if (idx === -1) return;
+  state.activeEntryId = groupEntries[idx].id;
+  renderActive({ syncUrl: true, historyMode: 'push' });
+  const label = getEntryDisplayLabel(groupEntries[idx], groupEntries);
+  announce(`Showing ${label}, ${idx + 1} of ${groupEntries.length}.`);
+});
 
 // Presets & Random dice
 presetsEl.addEventListener('click', (e) => {
   const btn = e.target.closest('.preset-btn');
   if (!btn) return;
   if (btn.dataset.switchHeader) {
-    switchToSingleHeader(btn.dataset.switchHeader);
+    switchToSingleHeader(btn.dataset.switchHeader, null, { historyMode: 'push' });
     return;
   }
   if (btn.dataset.switchAction === 'multi-sample') {
-    loadRawBlock(SAMPLE_MULTI_RESPONSE, { syncUrl: true });
+    loadRawBlock(SAMPLE_MULTI_RESPONSE, { syncUrl: true, historyMode: 'push' });
+    return;
+  }
+  if (btn.dataset.switchAction === 'open-raw') {
+    openRawDialog();
+    return;
+  }
+  if (btn.dataset.switchAction === 'exit-multi') {
+    const active = getActiveEntry();
+    const target = HEADER_DEFAULTS[active.name] ? active.name : 'cache-control';
+    switchToSingleHeader(target, active.name === target ? active.value : HEADER_DEFAULTS[target], { historyMode: 'push' });
     return;
   }
   if (btn.dataset.value !== undefined) {
     const entry = getActiveEntry();
     entry.value = btn.dataset.value;
     recordHistory(entry.value, { anchor: entry.value.length, focus: entry.value.length });
-    renderActive({ syncUrl: true });
+    renderActive({ syncUrl: true, historyMode: 'replace' });
     announce(`Loaded preset: ${btn.textContent}`);
   }
 });
@@ -1263,12 +1510,30 @@ randomBtnEl?.addEventListener('click', () => {
   announce(`Loaded ${entry.canonicalName} example: ${picked}`);
 });
 
+if (diceIconEl) {
+  diceIconEl.addEventListener('animationend', (e) => {
+    if (e.animationName === 'dice-roll') {
+      diceIconEl.classList.remove('is-rolling');
+    }
+  });
+}
+
 brandLinkEl.addEventListener('click', (e) => {
   if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
   e.preventDefault();
+  if (state.mode === 'multi') {
+    const first = state.entries[0];
+    if (first) {
+      state.activeGroup = first.group;
+      state.activeEntryId = first.id;
+      renderActive({ syncUrl: true, historyMode: 'push' });
+      announce(`Focused first header (${first.canonicalName}). Use Exit to leave multi-header response.`);
+    }
+    return;
+  }
   const entry = getActiveEntry();
   const target = HEADER_DEFAULTS[entry.name] ? entry.name : 'cache-control';
-  switchToSingleHeader(target, HEADER_DEFAULTS[target]);
+  switchToSingleHeader(target, HEADER_DEFAULTS[target], { historyMode: 'push' });
 });
 
 // Inline editor events (including smart multi-line paste!)
@@ -1337,8 +1602,68 @@ headerInputEl.addEventListener('input', (e) => {
   renderActive({ syncUrl: true, preserveSelection: true });
 });
 
+// Suppress focus ring on pointer-initiated focus (browsers always match :focus-visible on editable text)
+let pendingPointerFocus = false;
+
+headerEditorEl.addEventListener('pointerdown', () => {
+  pendingPointerFocus = true;
+  if (document.activeElement === headerInputEl) {
+    headerInputEl.dataset.pointerFocus = 'true';
+  }
+});
+
+window.addEventListener('pointerup', () => {
+  if (pendingPointerFocus) {
+    setTimeout(() => { pendingPointerFocus = false; }, 0);
+  }
+});
+
+window.addEventListener('pointercancel', () => {
+  pendingPointerFocus = false;
+});
+
+headerInputEl.addEventListener('focus', () => {
+  if (pendingPointerFocus) {
+    headerInputEl.dataset.pointerFocus = 'true';
+    pendingPointerFocus = false;
+  } else {
+    delete headerInputEl.dataset.pointerFocus;
+  }
+});
+
+headerInputEl.addEventListener('blur', () => {
+  delete headerInputEl.dataset.pointerFocus;
+});
+
+// Prevent clicking bare page/stage padding from resolving a caret into the contenteditable
+const bareBackgrounds = new Set(
+  [document.documentElement, document.body, pageEl, mainEl, explainerEl].filter(Boolean),
+);
+document.addEventListener('mousedown', (e) => {
+  if (e.button !== 0 || !bareBackgrounds.has(e.target)) return;
+  e.preventDefault();
+  if (document.activeElement === headerInputEl) {
+    headerInputEl.blur();
+  }
+  const selection = window.getSelection();
+  if (selection && !selection.isCollapsed) {
+    selection.removeAllRanges();
+  }
+});
+
+// Allow clicking anywhere on the header editor padding to focus input
+headerEditorEl.addEventListener('click', (e) => {
+  if (e.target !== headerInputEl && !headerInputEl.contains(e.target)) {
+    if (e.detail !== 0) {
+      pendingPointerFocus = true;
+    }
+    headerInputEl.focus();
+  }
+});
+
 // Keyboard shortcuts: Cmd/Ctrl+K to edit, Cmd/Ctrl+Z undo/redo
 document.addEventListener('keydown', (e) => {
+  pendingPointerFocus = false;
   if (e.defaultPrevented || e.isComposing) return;
   const mod = e.metaKey || e.ctrlKey;
   if (!mod || e.altKey) return;
@@ -1467,13 +1792,14 @@ if (!Object.hasOwn(HTMLElement.prototype, 'popover')) {
   document.head.appendChild(s);
 }
 
-// Bootstrap from URL (hash multi-header block, path route, or ?h=&v= query)
-try {
+// Restore state from URL (shared by initial bootstrap, popstate, and hashchange)
+function restoreStateFromUrl({ isInitial = false } = {}) {
   const params = new URLSearchParams(window.location.search);
   const rawHash = (window.location.hash || '').replace(/^#/, '');
   const hashParams = new URLSearchParams(rawHash);
   const hashBlock = hashParams.get('b');
-  const pathHeader = PATH_TO_HEADER[window.location.pathname.replace(/\/+$/, '') || '/'];
+  const normPath = (window.location.pathname.replace(/\/+$/, '') || '/').toLowerCase();
+  const pathHeader = PATH_TO_HEADER[normPath];
   const paramHeader = params.get('h');
   const paramValue = params.get('v');
 
@@ -1482,26 +1808,37 @@ try {
       const decoded = decodeBase64Url(hashBlock);
       loadRawBlock(decoded, {
         syncUrl: false,
+        historyMode: 'none',
         group: hashParams.get('g'),
         index: Number(hashParams.get('i') || 0),
       });
     } catch {
-      renderActive({ syncUrl: false });
+      renderActive({ syncUrl: false, historyMode: 'none' });
     }
   } else if (pathHeader || paramHeader) {
     const targetHeader = (paramHeader || pathHeader).toLowerCase();
     const initialVal = paramValue !== null ? paramValue : (HEADER_DEFAULTS[targetHeader] || '');
-    switchToSingleHeader(targetHeader, initialVal);
+    switchToSingleHeader(targetHeader, initialVal, { syncUrl: false, historyMode: 'none' });
   } else if (paramValue && paramValue !== CC.DEFAULT_HEADER) {
-    loadRawBlock(paramValue, { syncUrl: false });
-  } else {
+    loadRawBlock(paramValue, { syncUrl: false, historyMode: 'none' });
+  } else if (isInitial) {
     // Hydrate pre-rendered default Cache-Control plate without DOM thrash
     const { tokens } = CC.parseHeader(CC.DEFAULT_HEADER);
     CC.markDiagnostics(tokens);
     currentTokens = tokens;
     recordHistory(CC.DEFAULT_HEADER, { anchor: CC.DEFAULT_HEADER.length, focus: CC.DEFAULT_HEADER.length });
     scheduleLayout();
+  } else {
+    switchToSingleHeader('cache-control', CC.DEFAULT_HEADER, { syncUrl: false, historyMode: 'none' });
   }
+}
+
+window.addEventListener('popstate', () => restoreStateFromUrl({ isInitial: false }));
+window.addEventListener('hashchange', () => restoreStateFromUrl({ isInitial: false }));
+
+// Bootstrap from URL (hash multi-header block, path route, or ?h=&v= query)
+try {
+  restoreStateFromUrl({ isInitial: true });
 } finally {
   delete document.documentElement.dataset.customLoading;
 }

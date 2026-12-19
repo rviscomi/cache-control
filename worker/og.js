@@ -53,6 +53,14 @@ function roleColor(role) {
   return COLORS[role] || COLORS.unknown;
 }
 
+function isErrorToken(tok) {
+  return Boolean(tok.invalid || tok.diagnostic === "error");
+}
+
+function isWarningToken(tok) {
+  return Boolean(tok.warn || tok.diagnostic === "warning");
+}
+
 function truncateText(text, maxChars) {
   if (!text || text.length <= maxChars) return text;
   const cut = text.slice(0, maxChars - 1).trimEnd();
@@ -103,7 +111,7 @@ function buildBracketPlate(segments, tokens, synthesis) {
     const x1 = Math.round((lineLeft + start * charStep) * 2) / 2 + 1;
     const x2 = Math.round((lineLeft + end * charStep) * 2) / 2 - 1;
     const midX = Math.round(((x1 + x2) / 2) * 2) / 2;
-    const color = token.invalid ? COLORS.error : token.warn ? COLORS.warn : roleColor(token.role);
+    const color = isErrorToken(token) ? COLORS.error : isWarningToken(token) ? COLORS.warn : roleColor(token.role);
     const yDot = dotYs[i];
 
     svgChildren.push(
@@ -185,9 +193,9 @@ function buildBracketPlate(segments, tokens, synthesis) {
         }
         const tok = seg.token;
         const color = roleColor(tok.role);
-        const borderBottom = tok.invalid
+        const borderBottom = isErrorToken(tok)
           ? `2.5px dashed ${COLORS.error}`
-          : tok.warn
+          : isWarningToken(tok)
             ? `2.5px dashed ${COLORS.warn}`
             : "none";
         return h("span", { style: { color, borderBottom, paddingBottom: borderBottom === "none" ? 0 : 2 } }, seg.text);
@@ -256,7 +264,7 @@ function buildBracketPlate(segments, tokens, synthesis) {
                 color: COLORS.inkMuted,
               },
             },
-            truncateText(col.token.body, 74)
+            truncateText(col.token.body || col.token.detail || "", 74)
           )
         )
       )
@@ -423,9 +431,9 @@ function buildWrappedPlate(tokens, synthesis, sep = ", ") {
       },
       ...shown.map((tok, i) => {
         const color = roleColor(tok.role);
-        const underline = tok.invalid
+        const underline = isErrorToken(tok)
           ? `2.5px dashed ${COLORS.error}`
-          : tok.warn
+          : isWarningToken(tok)
             ? `2.5px dashed ${COLORS.warn}`
             : `2px solid ${color}66`;
         const hasMore = i < shown.length - 1 || hiddenCount > 0;

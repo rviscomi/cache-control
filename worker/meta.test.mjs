@@ -1,6 +1,26 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { ORIGIN, MAX_HEADER_INPUT_LEN, clampInput, buildMetaForHeader } from "./meta.mjs";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+import {
+  ORIGIN,
+  MAX_HEADER_INPUT_LEN,
+  HEADER_DEFAULTS,
+  clampInput,
+  resolveHeaderName,
+  analyzeForMeta,
+  buildMetaForHeader,
+} from "./meta.mjs";
+import {
+  looksLikeSecret,
+  redactSetCookieHeader,
+  redactCookieRequestHeader,
+  redactHeaderValue,
+  redactHeaderEntries,
+} from "../lib/redact.mjs";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
 
 describe("worker/meta", () => {
   it("clamps and trims raw header input", () => {
@@ -43,5 +63,147 @@ describe("worker/meta", () => {
     assert.doesNotMatch(meta.imageUrl, /9f86d081884c7d659a2feaa0c55ad015/);
     assert.match(meta.pageUrl, /^https:\/\/headers\.rviscomi\.dev\/set-cookie\?v=/);
     assert.match(meta.imageUrl, /h=set-cookie&v=/);
+  });
+
+  it("resolves short aliases case-insensitively and preserves their own defaults", () => {
+    assert.equal(resolveHeaderName("csp"), "content-security-policy");
+    assert.equal(resolveHeaderName("CSP"), "content-security-policy");
+    assert.equal(resolveHeaderName("hsts"), "strict-transport-security");
+    assert.equal(resolveHeaderName("HSTS"), "strict-transport-security");
+    assert.equal(resolveHeaderName(""), "cache-control");
+    assert.equal(HEADER_DEFAULTS["cookie"], HEADER_DEFAULTS["set-cookie"]);
+
+    const cspMeta = buildMetaForHeader(HEADER_DEFAULTS["content-security-policy"], "CSP");
+    assert.match(cspMeta.title, /^Content-Security-Policy:/);
+    assert.match(cspMeta.pageUrl, /^https:\/\/headers\.rviscomi\.dev\/csp\?v=/);
+
+    const hstsMeta = buildMetaForHeader(HEADER_DEFAULTS["strict-transport-security"], "hsts");
+    assert.match(hstsMeta.title, /^Strict-Transport-Security:/);
+    assert.match(hstsMeta.pageUrl, /^https:\/\/headers\.rviscomi\.dev\/hsts\?v=/);
+  });
+
+  it("redacts single-header Cookie and all sensitive header names in metadata", () => {
+    const cookieMeta = buildMetaForHeader(
+      "session=9f86d081884c7d659a2feaa0c55ad015; theme=dark",
+      "cookie"
+    );
+    assert.equal(cookieMeta.title, "Cookie: session=<redacted>; theme=dark");
+    assert.doesNotMatch(cookieMeta.pageUrl, /9f86d081884c7d659a2feaa0c55ad015/);
+    assert.doesNotMatch(cookieMeta.imageUrl, /9f86d081884c7d659a2feaa0c55ad015/);
+    assert.doesNotMatch(cookieMeta.imageAlt, /9f86d081884c7d659a2feaa0c55ad015/);
+
+    const authMeta = buildMetaForHeader(
+      "Bearer tok_example_1234567890abcdef",
+      "authorization"
+    );
+    assert.equal(authMeta.title, "Authorization: Bearer <redacted>");
+    assert.doesNotMatch(authMeta.pageUrl, /tok_example_/);
+    assert.doesNotMatch(authMeta.imageUrl, /tok_example_/);
+
+    const xAuthMeta = buildMetaForHeader("secret_token_9876543210", "x-auth-token");
+    assert.equal(xAuthMeta.title, "X-Auth-Token: <redacted>");
+    assert.doesNotMatch(xAuthMeta.imageUrl, /secret_token_9876543210/);
+  });
+
+  it("handles empty header values without dangling colon or trailing space in title", () => {
+    const meta = buildMetaForHeader("", "set-cookie");
+    assert.equal(meta.title, "Set-Cookie");
+    assert.doesNotMatch(meta.title, /:\s*$/);
+    assert.doesNotMatch(meta.imageAlt, /Set-Cookie:\s*\./);
+  });
+
+  it("produces token.detail on Set-Cookie tokens for OG bracket mode", () => {
+    const analyzed = analyzeForMeta("__Host-sid=1; Path=/; Secure", "set-cookie");
+    assert.ok(analyzed.tokens.length >= 1);
+    assert.equal(analyzed.tokens[0].body, undefined);
+    assert.ok(analyzed.tokens[0].detail);
+  });
+});
+
+describe("lib/redact edge cases", () => {
+  it("redacts quoted Set-Cookie values containing semicolons and leading semicolons", () => {
+    const quoted = redactSetCookieHeader('sid="abc;def123456789"; Secure');
+    assert.equal(quoted.redacted, true);
+    assert.equal(quoted.value, "sid=<redacted>; Secure");
+
+    const leading = redactSetCookieHeader("; session=9f86d081884c7d659a2feaa0c55ad015; Path=/");
+    assert.equal(leading.redacted, true);
+    assert.equal(leading.value, "; session=<redacted>; Path=/");
+  });
+
+  it("catches short numeric, short hex, mixed, lowercase-sensitive, base64, and quoted whitespace secrets", () => {
+    const shouldRedact = [
+      "session=1234567890; Path=/; HttpOnly",
+      "session=a1b2c3d4e5f6; Path=/; HttpOnly",
+      "sid=Ab1Cd2Ef3Gh; Path=/; HttpOnly",
+      "sid=abcdef123456789; Path=/; HttpOnly",
+      "token=abcdefghijklmnop; Path=/",
+      "tok=abcd_efgh-ijkl!mno; Path=/",
+      'session="Bearer secret_token_12345678"; Path=/',
+    ];
+    for (const raw of shouldRedact) {
+      const res = redactSetCookieHeader(raw);
+      assert.equal(res.redacted, true, `expected redaction for: ${raw}`);
+    }
+  });
+
+  it("spares benign cookie values", () => {
+    assert.equal(redactSetCookieHeader("theme=dark; Path=/").redacted, false);
+    assert.equal(redactSetCookieHeader("lang=en-US; Path=/").redacted, false);
+    assert.equal(redactSetCookieHeader("consent=accepted; Path=/").redacted, false);
+    assert.equal(looksLikeSecret("dark"), false);
+    assert.equal(looksLikeSecret("en-US"), false);
+    assert.equal(looksLikeSecret("accepted"), false);
+    assert.equal(looksLikeSecret("a1b2c3d4"), false);
+  });
+
+  it("redacts expanded sensitive header names and Cookie request headers", () => {
+    const headers = [
+      { name: "x-auth-token", canonicalName: "X-Auth-Token", value: "secret_token_9876543210" },
+      { name: "x-session-id", canonicalName: "X-Session-Id", value: "9f86d081884c7d659a2feaa0c55ad015" },
+      { name: "x-access-token", canonicalName: "X-Access-Token", value: "ghp_1234567890abcdefghijklmnopqrstuv" },
+      { name: "x-csrf-token", canonicalName: "X-Csrf-Token", value: "a1b2c3d4e5f6a7b8c9d0" },
+      { name: "x-xsrf-token", canonicalName: "X-Xsrf-Token", value: "f0e1d2c3b4a596877869" },
+      { name: "private-token", canonicalName: "Private-Token", value: "glpat-1234567890abcdefghij" },
+      { name: "cookie", canonicalName: "Cookie", value: "sid=abcdef123456789; theme=dark" },
+    ];
+    const { entries, redactedCount } = redactHeaderEntries(headers);
+    assert.equal(redactedCount, headers.length);
+    for (let i = 0; i < 6; i += 1) {
+      assert.equal(entries[i].value, "<redacted>");
+    }
+    assert.equal(entries[6].value, "sid=<redacted>; theme=dark");
+
+    assert.deepEqual(redactHeaderValue("cache-control", "public, max-age=60"), {
+      value: "public, max-age=60",
+      redacted: false,
+    });
+    assert.deepEqual(redactCookieRequestHeader('sid="abc;def123456789"; theme=dark'), {
+      value: "sid=<redacted>; theme=dark",
+      redacted: true,
+    });
+  });
+});
+
+describe("worker/og and worker/index invariants", () => {
+  it("worker/og.js reads token.detail fallback and diagnostic error/warning flags", () => {
+    const ogSrc = readFileSync(join(__dirname, "og.js"), "utf8");
+    assert.match(ogSrc, /col\.token\.body \|\| col\.token\.detail \|\| ""/);
+    assert.match(ogSrc, /tok\.diagnostic === "error"/);
+    assert.match(ogSrc, /tok\.diagnostic === "warning"/);
+    assert.equal((ogSrc.match(/isErrorToken\(/g) || []).length >= 3, true);
+    assert.equal((ogSrc.match(/isWarningToken\(/g) || []).length >= 3, true);
+  });
+
+  it("worker/index.js enforces canonical redirects, security headers, path precedence, and safe /og.png", () => {
+    const workerSrc = readFileSync(join(__dirname, "index.js"), "utf8");
+    assert.match(workerSrc, /url\.pathname\.replace\(\/\\\/\+\$\/, ""\)\.toLowerCase\(\)/);
+    assert.match(workerSrc, /status: 301/);
+    assert.match(workerSrc, /X-Content-Type-Options.*nosniff/);
+    assert.match(workerSrc, /Referrer-Policy.*strict-origin-when-cross-origin/);
+    assert.match(workerSrc, /X-Frame-Options.*DENY/);
+    assert.match(workerSrc, /const headerName = pathHeader \|\| paramHeader \|\| "cache-control"/);
+    assert.match(workerSrc, /status: 400/);
+    assert.match(workerSrc, /redactHeaderValue\(/);
   });
 });
