@@ -1651,7 +1651,7 @@
    * Render a hairline relative lifecycle timeline when positive time windows exist.
    */
   function renderTimeline(tokens) {
-    timelineEl.innerHTML = '';
+    timelineEl.replaceChildren();
 
     const tracks = buildTimelineTracks(tokens);
     if (!tracks.length) {
@@ -1731,7 +1731,7 @@
     currentTokens = tokens;
 
     // 1. Render color-coded editable header tokens
-    headerInputEl.innerHTML = '';
+    headerInputEl.replaceChildren();
     if (raw.length > 0) {
       for (const seg of segments) {
         const span = document.createElement('span');
@@ -1759,7 +1759,7 @@
     }
 
     // 2. Render annotation list items
-    annotationsEl.innerHTML = '';
+    annotationsEl.replaceChildren();
     for (const tok of tokens) {
       const li = document.createElement('li');
       li.className = 'annotation';
@@ -1892,7 +1892,7 @@
       diagramShellEl.dataset.mode = desktopMode;
       delete diagramShellEl.dataset.positioned;
       explainerEl.dataset.layout = desktopMode;
-      diagramSvgEl.innerHTML = '';
+      diagramSvgEl.replaceChildren();
       diagramShellEl.style.height = '';
       return;
     }
@@ -1928,7 +1928,7 @@
       diagramShellEl.dataset.mode = 'ledger';
       delete diagramShellEl.dataset.positioned;
       explainerEl.dataset.layout = 'ledger';
-      diagramSvgEl.innerHTML = '';
+      diagramSvgEl.replaceChildren();
       diagramShellEl.style.height = '';
       annotationEls.forEach((el) => {
         el.style.left = '';
@@ -2011,7 +2011,7 @@
     const stepDelta = n <= 3 ? 28 : 22;
 
     const svgNS = 'http://www.w3.org/2000/svg';
-    diagramSvgEl.innerHTML = '';
+    diagramSvgEl.replaceChildren();
 
     // Pass 1 (writes): position every annotation before reading any heights
     const dotYs = placements.map((_, i) => bracketY + baseStem + i * stepDelta);
