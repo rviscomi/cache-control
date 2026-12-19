@@ -1148,6 +1148,11 @@ html[data-custom-loading] .explainer {
   flex-shrink: 0;
 }
 
+.preset-btn[hidden],
+.presets-divider[hidden] {
+  display: none;
+}
+
 .preset-random {
   gap: 0.4rem;
 }

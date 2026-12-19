@@ -14,6 +14,7 @@ import {
   DEFAULT_SET_COOKIE,
   SET_COOKIE_ROLES,
   SET_COOKIE_PRESETS,
+  SET_COOKIE_BANK,
   parseSetCookieHeader,
   markSetCookieDiagnostics,
   synthesizeSetCookie,
@@ -55,6 +56,38 @@ const CACHE_CONTROL_PRESETS = [
   { label: 'Private', value: 'private, no-cache' },
   { label: 'No store', value: 'no-store' },
   { label: 'Legacy bloat', value: 'no-cache, no-store, must-revalidate' },
+];
+
+const CSP_PRESETS = [
+  { label: 'Strict self', value: "default-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'" },
+  { label: 'Nonce scripts', value: "default-src 'self'; script-src 'nonce-r4nd0m' 'strict-dynamic'; base-uri 'none'; object-src 'none'" },
+  { label: 'Upgrade HTTPS', value: "default-src 'self' https:; upgrade-insecure-requests; frame-ancestors 'self'" },
+  { label: 'Unsafe legacy', value: "default-src *; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'" },
+];
+
+const CSP_BANK = [
+  "default-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'",
+  "default-src 'self'; script-src 'nonce-r4nd0m' 'strict-dynamic'; base-uri 'none'; object-src 'none'",
+  "default-src 'self' https:; img-src 'self' data: https:; upgrade-insecure-requests",
+  "default-src *; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'",
+  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+  "default-src 'self'; frame-ancestors https://partner.example; report-to csp-endpoint",
+];
+
+const HSTS_PRESETS = [
+  { label: 'Preload (2y)', value: 'max-age=63072000; includeSubDomains; preload' },
+  { label: '1 year', value: 'max-age=31536000; includeSubDomains' },
+  { label: 'Short test', value: 'max-age=300' },
+  { label: 'Disable', value: 'max-age=0' },
+];
+
+const HSTS_BANK = [
+  'max-age=63072000; includeSubDomains; preload',
+  'max-age=31536000; includeSubDomains',
+  'max-age=31536000',
+  'max-age=86400; includeSubDomains',
+  'max-age=300',
+  'max-age=0',
 ];
 
 const HEADER_DEFAULTS = {
@@ -169,7 +202,23 @@ let layoutRafId = null;
 let isComposing = false;
 let currentDieFace = Number(diceIconEl?.dataset.face) || 5;
 let diceSwapTimer = null;
-const nextRandomHeader = CC.createRandomHeaderPicker(CC.REAL_WORLD_BANK);
+const randomPickers = {
+  'cache-control': CC.createRandomHeaderPicker(CC.REAL_WORLD_BANK),
+  'set-cookie': CC.createRandomHeaderPicker(SET_COOKIE_BANK),
+  'content-security-policy': CC.createRandomHeaderPicker(CSP_BANK),
+  'strict-transport-security': CC.createRandomHeaderPicker(HSTS_BANK),
+};
+
+function getRandomPickerForHeader(headerName) {
+  const lower = String(headerName || '').toLowerCase();
+  if (CACHE_CONTROL_LIKE.has(lower)) return randomPickers['cache-control'];
+  if (lower === 'set-cookie') return randomPickers['set-cookie'];
+  if (lower === 'content-security-policy' || lower === 'content-security-policy-report-only') {
+    return randomPickers['content-security-policy'];
+  }
+  if (lower === 'strict-transport-security') return randomPickers['strict-transport-security'];
+  return null;
+}
 
 // Undo/redo history for active header value
 const MAX_HISTORY = 100;
@@ -387,17 +436,29 @@ function renderKeyRoles(roles) {
   keyRolesListEl.replaceChildren(frag);
 }
 
-function renderPresetsForFamily(family, activeValue) {
-  if (family === 'set-cookie') {
-    presetsDividerEl.hidden = true;
-    randomBtnEl.hidden = true;
+function renderPresetsForHeader(entry) {
+  const lower = entry.name.toLowerCase();
+  const activeValue = entry.value.trim();
+  const hasRandom = Boolean(getRandomPickerForHeader(lower));
+
+  presetsEl.setAttribute('aria-label', `${entry.canonicalName} presets`);
+  presetsDividerEl.hidden = !hasRandom;
+  randomBtnEl.hidden = !hasRandom;
+
+  let list = null;
+  if (CACHE_CONTROL_LIKE.has(lower)) list = CACHE_CONTROL_PRESETS;
+  else if (lower === 'set-cookie') list = SET_COOKIE_PRESETS;
+  else if (lower === 'content-security-policy' || lower === 'content-security-policy-report-only') list = CSP_PRESETS;
+  else if (lower === 'strict-transport-security') list = HSTS_PRESETS;
+
+  if (list) {
     const frag = document.createDocumentFragment();
-    for (const p of SET_COOKIE_PRESETS) {
+    for (const p of list) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'preset-btn';
       btn.dataset.value = p.value;
-      btn.setAttribute('aria-pressed', String(activeValue.trim() === p.value));
+      btn.setAttribute('aria-pressed', String(activeValue === p.value));
       btn.textContent = p.label;
       frag.append(btn);
     }
@@ -405,26 +466,7 @@ function renderPresetsForFamily(family, activeValue) {
     return;
   }
 
-  if (family === 'cache-control') {
-    presetsDividerEl.hidden = false;
-    randomBtnEl.hidden = false;
-    const frag = document.createDocumentFragment();
-    for (const p of CACHE_CONTROL_PRESETS) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'preset-btn';
-      btn.dataset.value = p.value;
-      btn.setAttribute('aria-pressed', String(activeValue.trim() === p.value));
-      btn.textContent = p.label;
-      frag.append(btn);
-    }
-    presetsEl.replaceChildren(frag);
-    return;
-  }
-
-  // Other header families: offer quick switch presets back to key headers + multi-header demo
-  presetsDividerEl.hidden = true;
-  randomBtnEl.hidden = true;
+  // Other companion headers: offer quick switch presets back to key headers + multi-header demo
   const quickLinks = [
     { label: 'Cache-Control', switchHeader: 'cache-control' },
     { label: 'Set-Cookie', switchHeader: 'set-cookie' },
@@ -997,6 +1039,9 @@ function renderActive({ syncUrl: shouldSync = false, immediateUrl = false, prese
   brandNameEl.textContent = entry.canonicalName;
   headerInputLabelEl.textContent = `${entry.canonicalName} header value`;
   headerInputEl.dataset.placeholder = HEADER_DEFAULTS[entry.name] || 'Enter header value';
+  document.title = state.mode === 'multi'
+    ? `HTTP Headers (${state.entries.length}) · Powered by Capo`
+    : `${entry.canonicalName} explainer · Powered by Capo`;
 
   headerSwitcherEl.querySelectorAll('[data-switch-header]').forEach((btn) => {
     btn.setAttribute('aria-current', String(state.mode === 'single' && btn.dataset.switchHeader === entry.name));
@@ -1019,7 +1064,7 @@ function renderActive({ syncUrl: shouldSync = false, immediateUrl = false, prese
   renderSynthesis(analysis.synthesis);
   renderTimeline(analysis.timeline);
   renderCookieMatrix(analysis.cookieMatrix);
-  renderPresetsForFamily(analysis.family, entry.value);
+  renderPresetsForHeader(entry);
 
   scheduleLayout();
   if (shouldSync) syncUrl({ immediate: immediateUrl });
@@ -1180,6 +1225,10 @@ function renderDiePips(face) {
 }
 
 randomBtnEl?.addEventListener('click', () => {
+  const entry = getActiveEntry();
+  const picker = getRandomPickerForHeader(entry.name);
+  if (!picker) return;
+
   const nextFace = CC.nextDieFace(currentDieFace);
   currentDieFace = nextFace;
   clearTimeout(diceSwapTimer);
@@ -1193,18 +1242,19 @@ randomBtnEl?.addEventListener('click', () => {
     diceIconEl.classList.add('is-rolling');
     diceSwapTimer = setTimeout(() => { renderDiePips(nextFace); }, 140);
   }
-  const entry = getActiveEntry();
-  const picked = nextRandomHeader(entry.value);
+  const picked = picker(entry.value);
   entry.value = picked;
   recordHistory(picked, { anchor: picked.length, focus: picked.length });
   renderActive({ syncUrl: true });
-  announce(`Loaded real-world example: ${picked}`);
+  announce(`Loaded ${entry.canonicalName} example: ${picked}`);
 });
 
 brandLinkEl.addEventListener('click', (e) => {
   if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
   e.preventDefault();
-  switchToSingleHeader('cache-control', CC.DEFAULT_HEADER);
+  const entry = getActiveEntry();
+  const target = HEADER_DEFAULTS[entry.name] ? entry.name : 'cache-control';
+  switchToSingleHeader(target, HEADER_DEFAULTS[target]);
 });
 
 // Inline editor events (including smart multi-line paste!)
