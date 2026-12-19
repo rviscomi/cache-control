@@ -1,5 +1,11 @@
 import app from "../app.js";
-import { ORIGIN, clampInput, buildMetaForHeader } from "./meta.mjs";
+import {
+  ORIGIN,
+  PATH_TO_HEADER,
+  HEADER_DEFAULTS,
+  clampInput,
+  buildMetaForHeader,
+} from "./meta.mjs";
 import { renderOgPng } from "./og.js";
 
 const { DEFAULT_HEADER } = app;
@@ -37,10 +43,11 @@ function rewriteHtmlMeta(response, meta) {
 }
 
 async function handleOgImage(request, env, ctx, url) {
+  const headerName = clampInput(url.searchParams.get("h")).toLowerCase() || "cache-control";
   const rawValue = clampInput(url.searchParams.get("v"));
 
-  // Default header or empty param -> serve pre-rendered static og-image.png
-  if (!rawValue || rawValue === DEFAULT_HEADER) {
+  // Default Cache-Control header or empty param -> serve pre-rendered static og-image.png
+  if (headerName === "cache-control" && (!rawValue || rawValue === DEFAULT_HEADER)) {
     const staticReq = new Request(new URL("/og-image.png", url.origin), { method: "GET" });
     const staticRes = await env.ASSETS.fetch(staticReq);
     const headers = new Headers(staticRes.headers);
@@ -49,15 +56,18 @@ async function handleOgImage(request, env, ctx, url) {
     return new Response(staticRes.body, { status: staticRes.status, headers });
   }
 
-  // Edge cache lookup keyed on normalized query
+  const effectiveVal = rawValue || HEADER_DEFAULTS[headerName] || "";
   const cache = caches.default;
-  const cacheKey = new Request(`${ORIGIN}/og.png?v=${encodeURIComponent(rawValue)}`, { method: "GET" });
+  const cacheKey = new Request(
+    `${ORIGIN}/og.png?h=${encodeURIComponent(headerName)}&v=${encodeURIComponent(effectiveVal)}`,
+    { method: "GET" }
+  );
   const cached = await cache.match(cacheKey);
   if (cached) {
     return cached;
   }
 
-  const png = await renderOgPng(rawValue);
+  const png = await renderOgPng(effectiveVal, headerName);
   const response = new Response(png, {
     status: 200,
     headers: {
@@ -74,21 +84,32 @@ export default {
   async fetch(request, env, ctx) {
     try {
       const url = new URL(request.url);
+      const normPath = url.pathname.replace(/\/+$/, "") || "/";
 
-      if (url.pathname === "/og.png") {
+      if (normPath === "/og.png") {
         if (request.method !== "GET" && request.method !== "HEAD") {
           return new Response("Method Not Allowed", { status: 405 });
         }
         return await handleOgImage(request, env, ctx, url);
       }
 
-      if (url.pathname === "/" || url.pathname === "/index.html") {
-        const assetRes = await env.ASSETS.fetch(request);
+      const pathHeader = PATH_TO_HEADER[normPath];
+      if (normPath === "/" || normPath === "/index.html" || pathHeader) {
+        const assetReq = pathHeader
+          ? new Request(new URL("/", url.origin), request)
+          : request;
+        const assetRes = await env.ASSETS.fetch(assetReq);
+
+        const paramHeader = clampInput(url.searchParams.get("h")).toLowerCase();
+        const headerName = paramHeader || pathHeader || "cache-control";
         const rawValue = clampInput(url.searchParams.get("v"));
-        if (!rawValue || rawValue === DEFAULT_HEADER) {
+
+        if (headerName === "cache-control" && (!rawValue || rawValue === DEFAULT_HEADER)) {
           return assetRes;
         }
-        const meta = buildMetaForHeader(rawValue);
+
+        const effectiveVal = rawValue || HEADER_DEFAULTS[headerName] || DEFAULT_HEADER;
+        const meta = buildMetaForHeader(effectiveVal, headerName);
         const rewritten = rewriteHtmlMeta(assetRes, meta);
         const headers = new Headers(rewritten.headers);
         headers.set("Cache-Control", "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400");

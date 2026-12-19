@@ -1620,35 +1620,41 @@
     };
   }
 
+  const exportedApi = {
+    DEFAULT_HEADER,
+    ARCHIVE_STATS,
+    REAL_WORLD_BANK,
+    DICE_PIPS,
+    KNOWN_DIRECTIVES,
+    DIRECTIVE_NAME_RE,
+    MAX_DELTA_SECONDS,
+    nextDieFace,
+    canonicalHeaderKey,
+    createRandomHeaderPicker,
+    formatDuration,
+    formatShortDuration,
+    formatSecondsNote,
+    parseDeltaSeconds,
+    findClosestDirective,
+    explainDirective,
+    parseHeader,
+    synthesize,
+    getUseCase,
+    markDiagnostics,
+    getInlineDirectiveRole,
+    buildTimelineTracks,
+    getArchiveFact,
+  };
+
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = {
-      DEFAULT_HEADER,
-      ARCHIVE_STATS,
-      REAL_WORLD_BANK,
-      DICE_PIPS,
-      KNOWN_DIRECTIVES,
-      DIRECTIVE_NAME_RE,
-      MAX_DELTA_SECONDS,
-      nextDieFace,
-      canonicalHeaderKey,
-      createRandomHeaderPicker,
-      formatDuration,
-      formatShortDuration,
-      formatSecondsNote,
-      parseDeltaSeconds,
-      findClosestDirective,
-      explainDirective,
-      parseHeader,
-      synthesize,
-      getUseCase,
-      markDiagnostics,
-      getInlineDirectiveRole,
-      buildTimelineTracks,
-      getArchiveFact,
-    };
+    module.exports = exportedApi;
   }
 
-  if (typeof document === 'undefined') {
+  if (typeof window !== 'undefined') {
+    window.__CACHE_CONTROL__ = exportedApi;
+  }
+
+  if (typeof document === 'undefined' || document.documentElement?.dataset?.headersV2 === 'true') {
     return;
   }
 

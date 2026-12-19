@@ -1,40 +1,56 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-headers-v2="true">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="text-scale" content="scale">
   <meta name="color-scheme" content="light dark">
-  <title>Cache-Control explainer</title>
-  <script>if (new URLSearchParams(location.search).get('v')) document.documentElement.dataset.customLoading = '';</script>
+  <title>HTTP Headers explainer · Powered by Capo</title>
+  <script>if (new URLSearchParams(location.search).get('v') || new URLSearchParams(location.search).get('h') || location.pathname !== '/' || location.hash.startsWith('#b=')) document.documentElement.dataset.customLoading = '';</script>
   <link rel="stylesheet" href="styles.css">
   <link rel="preload" href="fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin>
-  <meta name="description" content="Paste any Cache-Control header to see what each directive does in plain English.">
-  <link rel="canonical" href="https://cache-control.rviscomi.dev/">
+  <meta name="description" content="Paste any HTTP response header or curl -I block (Cache-Control, Set-Cookie, CSP, and more) to see what each directive does in plain English.">
+  <link rel="canonical" href="https://headers.rviscomi.dev/">
   <meta property="og:type" content="website">
-  <meta property="og:url" content="https://cache-control.rviscomi.dev/">
-  <meta property="og:title" content="Cache-Control explainer">
-  <meta property="og:description" content="Paste any Cache-Control header to see what each directive does in plain English.">
-  <meta property="og:image" content="https://cache-control.rviscomi.dev/og-image.png">
+  <meta property="og:url" content="https://headers.rviscomi.dev/">
+  <meta property="og:title" content="HTTP Headers explainer · Powered by Capo">
+  <meta property="og:description" content="Paste any HTTP response header or curl -I block (Cache-Control, Set-Cookie, CSP, and more) to see what each directive does in plain English.">
+  <meta property="og:image" content="https://headers.rviscomi.dev/og-image.png">
   <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="Diagram breaking down Cache-Control: public, max-age=3600, stale-while-revalidate=86400 into plain-English annotations: any cache may store, fresh for 1 hour, stale grace of 1 day.">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Cache-Control explainer">
-  <meta name="twitter:description" content="Paste any Cache-Control header to see what each directive does in plain English.">
-  <meta name="twitter:image" content="https://cache-control.rviscomi.dev/og-image.png">
+  <meta name="twitter:title" content="HTTP Headers explainer · Powered by Capo">
+  <meta name="twitter:description" content="Paste any HTTP response header or curl -I block (Cache-Control, Set-Cookie, CSP, and more) to see what each directive does in plain English.">
+  <meta name="twitter:image" content="https://headers.rviscomi.dev/og-image.png">
   <meta name="twitter:image:alt" content="Diagram breaking down Cache-Control: public, max-age=3600, stale-while-revalidate=86400 into plain-English annotations: any cache may store, fresh for 1 hour, stale grace of 1 day.">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cstyle%3E@media(prefers-color-scheme:dark)%7Brect%7Bfill:%23141412%7Dpath%7Bstroke:%236ec4a8%7Dcircle%7Bfill:%236ec4a8%7D%7D%3C/style%3E%3Crect width='32' height='32' rx='6' fill='%23fafaf4'/%3E%3Cpath d='M6 12v8h20v-8M16 20v6' fill='none' stroke='%2316654e' stroke-width='2.5' stroke-linecap='square'/%3E%3Ccircle cx='16' cy='27' r='2.5' fill='%2316654e'/%3E%3C/svg%3E">
 </head>
 <body>
   <div class="page">
     <header class="topbar">
-      <h1 class="brand">
-        <a href="./" id="brand-link" class="brand-link">Cache-Control<span class="brand-colon" aria-hidden="true">:</span></a>
-      </h1>
+      <div class="brand-group">
+        <h1 class="brand">
+          <a href="./" id="brand-link" class="brand-link"><span id="brand-name">Cache-Control</span><span class="brand-colon" aria-hidden="true">:</span></a>
+        </h1>
+        <button type="button" id="header-switcher-btn" class="brand-switcher-btn" popovertarget="header-switcher" aria-label="Switch HTTP header or paste response block">
+          <svg class="btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4.5 6.25 8 9.75l3.5-3.5"/>
+          </svg>
+        </button>
+      </div>
       <div class="topbar-actions">
+        <button type="button" id="raw-btn" class="text-action">
+          <svg class="btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2.5" y="2.5" width="11" height="11" rx="2"/>
+            <line x1="5" y1="6" x2="11" y2="6"/>
+            <line x1="5" y1="8.75" x2="11" y2="8.75"/>
+            <line x1="5" y1="11.5" x2="8.5" y2="11.5"/>
+          </svg>
+          <span class="btn-label" id="raw-btn-label">Paste block</span>
+        </button>
         <button type="button" id="key-btn" class="text-action" popovertarget="color-key">
           <svg class="btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="3.25" cy="4.25" r="1.25" fill="currentColor" stroke="none"/>
@@ -62,8 +78,40 @@
       </div>
     </header>
 
+    <aside id="header-switcher" popover="auto" class="header-switcher" aria-label="Choose HTTP header">
+      <div class="switcher-section">
+        <button type="button" class="switcher-item" data-switch-header="cache-control">
+          <span class="switcher-name">Cache-Control</span>
+          <span class="switcher-desc">RFC 9111 caching</span>
+        </button>
+        <button type="button" class="switcher-item" data-switch-header="set-cookie">
+          <span class="switcher-name">Set-Cookie</span>
+          <span class="switcher-desc">RFC 6265bis cookies</span>
+        </button>
+        <button type="button" class="switcher-item" data-switch-header="content-security-policy">
+          <span class="switcher-name">Content-Security-Policy</span>
+          <span class="switcher-desc">CSP directives</span>
+        </button>
+        <button type="button" class="switcher-item" data-switch-header="strict-transport-security">
+          <span class="switcher-name">Strict-Transport-Security</span>
+          <span class="switcher-desc">HSTS policy</span>
+        </button>
+      </div>
+      <hr class="key-rule" aria-hidden="true">
+      <div class="switcher-section">
+        <button type="button" class="switcher-item" data-switch-action="multi-sample">
+          <span class="switcher-name">Multi-header response</span>
+          <span class="switcher-desc">Caching + Cookies + CORS</span>
+        </button>
+        <button type="button" class="switcher-item" data-switch-action="open-raw">
+          <span class="switcher-name">Paste curl -I block…</span>
+          <span class="switcher-desc">Inspect any HTTP response</span>
+        </button>
+      </div>
+    </aside>
+
     <aside id="color-key" popover="auto" class="color-key" aria-label="Color and symbol key">
-      <dl class="key-list">
+      <dl class="key-list" id="key-roles-list">
         <div class="key-row" data-role="scope">
           <dt><span class="key-dot" aria-hidden="true"></span>Scope</dt>
           <dd><code>public</code>, <code>private</code></dd>
@@ -99,6 +147,17 @@
     </aside>
 
     <main id="main" class="stage">
+      <section class="multi-bar" id="multi-bar" aria-label="Multi-header response navigation" hidden>
+        <div class="group-tabs" id="group-tabs" role="tablist" aria-label="Header groups"></div>
+        <div class="interplay-banner" id="interplay-banner" hidden></div>
+        <nav class="header-pager" id="header-pager" aria-label="Headers in group">
+          <button type="button" id="pager-prev" class="pager-arrow" aria-label="Previous header">←</button>
+          <div class="pager-items" id="pager-items"></div>
+          <span class="pager-count" id="pager-count"></span>
+          <button type="button" id="pager-next" class="pager-arrow" aria-label="Next header">→</button>
+        </nav>
+      </section>
+
       <section class="explainer">
         <div class="header-editor" id="header-editor">
           <span id="header-input-label" class="visually-hidden">Cache-Control header value</span>
@@ -182,19 +241,23 @@
             </ol>
           </div>
         </figure>
+        <figure class="cookie-matrix" id="cookie-matrix" hidden>
+          <figcaption class="visually-hidden">Cookie access and delivery summary</figcaption>
+          <dl class="cookie-matrix-list" id="cookie-matrix-list"></dl>
+        </figure>
       </section>
     </main>
 
     <footer class="footer">
       <div class="presets-row">
-        <div class="presets" id="presets" role="group" aria-label="Example Cache-Control presets">
+        <div class="presets" id="presets" role="group" aria-label="Example presets">
           <button type="button" class="preset-btn" data-value="public, max-age=31536000, immutable" aria-pressed="false">Immutable</button>
           <button type="button" class="preset-btn" data-value="public, max-age=3600, stale-while-revalidate=86400" aria-pressed="true">CDN + SWR</button>
           <button type="button" class="preset-btn" data-value="private, no-cache" aria-pressed="false">Private</button>
           <button type="button" class="preset-btn" data-value="no-store" aria-pressed="false">No store</button>
           <button type="button" class="preset-btn" data-value="no-cache, no-store, must-revalidate" aria-pressed="false">Legacy bloat</button>
         </div>
-        <span class="presets-divider" aria-hidden="true"></span>
+        <span class="presets-divider" id="presets-divider" aria-hidden="true"></span>
         <button type="button" id="random-btn" class="preset-btn preset-random">
           <svg class="btn-icon dice-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" data-face="5">
             <rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2.5"/>
@@ -209,11 +272,36 @@
           <span>Random</span>
         </button>
       </div>
-      <p class="byline">Built by <a href="https://rviscomi.dev" rel="noopener">Rick Viscomi</a></p>
+      <p class="byline">Powered by <a href="https://rviscomi.github.io/capo.js/" rel="noopener">Capo</a> · Built by <a href="https://rviscomi.dev" rel="noopener">Rick Viscomi</a></p>
     </footer>
   </div>
 
+  <dialog id="raw-dialog" class="raw-dialog" closedby="any" aria-labelledby="raw-dialog-title">
+    <form method="dialog" class="raw-dialog-form" id="raw-dialog-form">
+      <div class="raw-dialog-head">
+        <h2 id="raw-dialog-title" class="raw-dialog-title">Paste HTTP response headers</h2>
+        <button type="button" id="raw-dialog-close" class="raw-dialog-close" aria-label="Close">×</button>
+      </div>
+      <p class="raw-dialog-hint">Paste output from <code>curl -I</code> or DevTools. Related headers are grouped automatically to surface cross-header interplay.</p>
+      <textarea
+        id="raw-dialog-input"
+        class="raw-dialog-textarea"
+        rows="10"
+        spellcheck="false"
+        placeholder="HTTP/2 200&#10;cache-control: public, max-age=3600&#10;age: 3500&#10;set-cookie: __Host-sid=a1b2c3d4; Path=/; Secure; HttpOnly; SameSite=Lax"
+      ></textarea>
+      <div class="raw-dialog-actions">
+        <button type="button" id="raw-dialog-sample" class="preset-btn">Load example</button>
+        <div class="raw-dialog-right">
+          <button type="button" id="raw-dialog-cancel" class="text-action">Cancel</button>
+          <button type="submit" class="text-action raw-dialog-submit">Inspect headers</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
   <div id="live-announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
   <script src="app.js" defer></script>
+  <script type="module" src="headers-app.mjs"></script>
 </body>
 </html>

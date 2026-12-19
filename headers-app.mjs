@@ -1,0 +1,1456 @@
+/**
+ * Unified HTTP Headers Explainer UI controller (Typographic Syntax Plate).
+ * Consumes Capo-compatible parsers/validators in ./lib/ and the RFC 9111 Cache-Control engine in ./app.js.
+ */
+
+import {
+  HEADER_GROUPS,
+  canonicalHeaderName,
+  classifyHeaderGroup,
+  parseRawHttpHeaders,
+  serializeHttpHeaders,
+} from './lib/http-parser.mjs';
+import {
+  DEFAULT_SET_COOKIE,
+  SET_COOKIE_ROLES,
+  SET_COOKIE_PRESETS,
+  parseSetCookieHeader,
+  markSetCookieDiagnostics,
+  synthesizeSetCookie,
+  buildCookieMatrix,
+} from './lib/set-cookie.mjs';
+import { GENERIC_ROLES, analyzeCompanionHeader } from './lib/companions.mjs';
+import { analyzeResponseInterplay } from './lib/interplay.mjs';
+import { redactSetCookieHeader, redactHeaderEntries } from './lib/redact.mjs';
+
+const CC = window.__CACHE_CONTROL__;
+if (!CC) {
+  throw new Error('Expected window.__CACHE_CONTROL__ from app.js');
+}
+
+const SAMPLE_MULTI_RESPONSE = [
+  'HTTP/2 200',
+  'cache-control: public, max-age=3600, stale-while-revalidate=86400',
+  'age: 3500',
+  'vary: Accept-Encoding, User-Agent',
+  'set-cookie: __Host-sid=a1b2c3d4; Path=/; Max-Age=3600; Secure; HttpOnly; SameSite=Lax',
+  'set-cookie: embed_id=9f8e7d; Path=/; Max-Age=2592000; Secure; HttpOnly; SameSite=None; Partitioned',
+  'content-security-policy: default-src \'self\'; script-src \'self\' \'unsafe-inline\'; frame-ancestors \'none\'',
+  'x-frame-options: DENY',
+  'access-control-allow-origin: *',
+  'access-control-allow-credentials: true',
+].join('\n');
+
+const CACHE_CONTROL_ROLES = [
+  { role: 'scope', label: 'Scope', examples: ['public', 'private'] },
+  { role: 'freshness', label: 'Freshness', examples: ['max-age', 's-maxage', 'immutable'] },
+  { role: 'stale', label: 'Stale grace', examples: ['stale-while-revalidate', 'stale-if-error'] },
+  { role: 'revalidate', label: 'Revalidation', examples: ['no-cache', 'must-revalidate'] },
+  { role: 'restrict', label: 'Restriction', examples: ['no-store', 'no-transform'] },
+];
+
+const CACHE_CONTROL_PRESETS = [
+  { label: 'Immutable', value: 'public, max-age=31536000, immutable' },
+  { label: 'CDN + SWR', value: 'public, max-age=3600, stale-while-revalidate=86400' },
+  { label: 'Private', value: 'private, no-cache' },
+  { label: 'No store', value: 'no-store' },
+  { label: 'Legacy bloat', value: 'no-cache, no-store, must-revalidate' },
+];
+
+const HEADER_DEFAULTS = {
+  'cache-control': CC.DEFAULT_HEADER,
+  'set-cookie': DEFAULT_SET_COOKIE,
+  'content-security-policy': "default-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'",
+  'strict-transport-security': 'max-age=63072000; includeSubDomains; preload',
+};
+
+const PATH_TO_HEADER = {
+  '/cache-control': 'cache-control',
+  '/set-cookie': 'set-cookie',
+  '/cookie': 'set-cookie',
+  '/csp': 'content-security-policy',
+  '/hsts': 'strict-transport-security',
+};
+
+const HEADER_TO_PATH = {
+  'cache-control': '/cache-control',
+  'set-cookie': '/set-cookie',
+  'content-security-policy': '/csp',
+  'strict-transport-security': '/hsts',
+};
+
+const CACHE_CONTROL_LIKE = new Set([
+  'cache-control',
+  'cdn-cache-control',
+  'cloudflare-cdn-cache-control',
+  'surrogate-control',
+]);
+
+const ROLE_COLORS = {
+  scope: '--role-scope',
+  freshness: '--role-freshness',
+  stale: '--role-stale',
+  revalidate: '--role-revalidate',
+  restrict: '--role-restrict',
+  unknown: '--role-unknown',
+};
+
+// DOM references
+const pageEl = document.querySelector('.page');
+const mainEl = document.getElementById('main');
+const explainerEl = document.querySelector('.explainer');
+const brandNameEl = document.getElementById('brand-name');
+const brandLinkEl = document.getElementById('brand-link');
+const headerSwitcherEl = document.getElementById('header-switcher');
+const rawBtnEl = document.getElementById('raw-btn');
+const rawBtnLabelEl = document.getElementById('raw-btn-label');
+const keyRolesListEl = document.getElementById('key-roles-list');
+
+const multiBarEl = document.getElementById('multi-bar');
+const groupTabsEl = document.getElementById('group-tabs');
+const interplayBannerEl = document.getElementById('interplay-banner');
+const pagerPrevEl = document.getElementById('pager-prev');
+const pagerNextEl = document.getElementById('pager-next');
+const pagerItemsEl = document.getElementById('pager-items');
+const pagerCountEl = document.getElementById('pager-count');
+
+const headerEditorEl = document.getElementById('header-editor');
+const headerInputLabelEl = document.getElementById('header-input-label');
+const headerInputEl = document.getElementById('header-input');
+const diagramShellEl = document.getElementById('diagram-shell');
+const diagramSvgEl = document.getElementById('diagram-svg');
+const annotationsEl = document.getElementById('annotations');
+const synthesisTextEl = document.getElementById('synthesis-text');
+const synthesisUseEl = document.getElementById('synthesis-use');
+const synthesisNoteEl = document.getElementById('synthesis-note');
+const synthesisFactEl = document.getElementById('synthesis-fact');
+const timelineEl = document.getElementById('timeline');
+const cookieMatrixEl = document.getElementById('cookie-matrix');
+const cookieMatrixListEl = document.getElementById('cookie-matrix-list');
+
+const presetsEl = document.getElementById('presets');
+const presetsDividerEl = document.getElementById('presets-divider');
+const randomBtnEl = document.getElementById('random-btn');
+const diceIconEl = randomBtnEl?.querySelector('.dice-icon');
+const dicePipsEl = diceIconEl?.querySelector('.dice-pips');
+
+const rawDialogEl = document.getElementById('raw-dialog');
+const rawDialogFormEl = document.getElementById('raw-dialog-form');
+const rawDialogInputEl = document.getElementById('raw-dialog-input');
+const rawDialogCloseEl = document.getElementById('raw-dialog-close');
+const rawDialogCancelEl = document.getElementById('raw-dialog-cancel');
+const rawDialogSampleEl = document.getElementById('raw-dialog-sample');
+const liveAnnouncerEl = document.getElementById('live-announcer');
+
+// TODO(baseline/contenteditable-plaintextonly): Remove isContentEditable fallback and formatting keydown guard.
+if (!headerInputEl.isContentEditable) {
+  headerInputEl.contentEditable = 'true';
+}
+
+// App state
+const state = {
+  mode: 'single', // 'single' | 'multi'
+  statusLine: null,
+  entries: [{
+    id: 'cache-control-0',
+    name: 'cache-control',
+    canonicalName: 'Cache-Control',
+    value: CC.DEFAULT_HEADER,
+    group: 'caching',
+  }],
+  activeGroup: 'caching',
+  activeEntryId: 'cache-control-0',
+};
+
+let currentTokens = [];
+let urlSyncTimer = null;
+let layoutRafId = null;
+let isComposing = false;
+let currentDieFace = Number(diceIconEl?.dataset.face) || 5;
+let diceSwapTimer = null;
+const nextRandomHeader = CC.createRandomHeaderPicker(CC.REAL_WORLD_BANK);
+
+// Undo/redo history for active header value
+const MAX_HISTORY = 100;
+const HISTORY_COALESCE_MS = 400;
+const undoStack = [];
+const redoStack = [];
+let lastCoalescedAt = 0;
+
+function getActiveEntry() {
+  return state.entries.find((e) => e.id === state.activeEntryId) || state.entries[0];
+}
+
+function getEntriesInGroup(groupId) {
+  return state.entries.filter((e) => e.group === groupId);
+}
+
+function getHeaderValue() {
+  return (headerInputEl.textContent || '')
+    .replace(/\u00a0/g, ' ')
+    .replace(/[\r\n]+/g, ' ');
+}
+
+function announce(message) {
+  liveAnnouncerEl.textContent = '';
+  requestAnimationFrame(() => {
+    liveAnnouncerEl.textContent = message;
+  });
+}
+
+function getSelectionOffsets(root) {
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0) return null;
+  if (!root.contains(sel.anchorNode) || !root.contains(sel.focusNode)) return null;
+  const measure = (node, offset) => {
+    const r = document.createRange();
+    r.selectNodeContents(root);
+    r.setEnd(node, offset);
+    return r.toString().length;
+  };
+  return {
+    anchor: measure(sel.anchorNode, sel.anchorOffset),
+    focus: measure(sel.focusNode, sel.focusOffset),
+  };
+}
+
+function resolveTextOffset(root, targetOffset) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let remaining = Math.max(0, targetOffset);
+  let lastTextNode = null;
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    lastTextNode = node;
+    if (remaining <= node.length) {
+      return { node, offset: remaining };
+    }
+    remaining -= node.length;
+  }
+  if (lastTextNode) return { node: lastTextNode, offset: lastTextNode.length };
+  return { node: root, offset: 0 };
+}
+
+function setSelectionOffsets(root, anchor, focus = anchor) {
+  const sel = window.getSelection();
+  if (!sel) return;
+  const startPos = resolveTextOffset(root, anchor);
+  const endPos = resolveTextOffset(root, focus);
+  sel.setBaseAndExtent(startPos.node, startPos.offset, endPos.node, endPos.offset);
+}
+
+function selectAllHeader() {
+  const sel = window.getSelection();
+  if (!sel) return;
+  const range = document.createRange();
+  range.selectNodeContents(headerInputEl);
+  sel.removeAllRanges();
+  sel.addRange(range);
+}
+
+function recordHistory(value, selection, { coalesce = false } = {}) {
+  const now = Date.now();
+  const entry = getActiveEntry();
+  const top = undoStack[undoStack.length - 1];
+  if (top && top.entryId === entry.id && top.value === value) {
+    if (selection) top.selection = selection;
+    return;
+  }
+  if (coalesce && undoStack.length > 1 && top.entryId === entry.id && (now - lastCoalescedAt) < HISTORY_COALESCE_MS) {
+    undoStack[undoStack.length - 1] = { entryId: entry.id, value, selection };
+    lastCoalescedAt = now;
+    redoStack.length = 0;
+    return;
+  }
+  undoStack.push({ entryId: entry.id, value, selection });
+  if (undoStack.length > MAX_HISTORY) undoStack.shift();
+  lastCoalescedAt = coalesce ? now : 0;
+  redoStack.length = 0;
+}
+
+function applyHistoryEntry(hist) {
+  const target = state.entries.find((e) => e.id === hist.entryId);
+  if (target) {
+    state.activeEntryId = target.id;
+    state.activeGroup = target.group;
+    target.value = hist.value;
+  }
+  renderActive({ syncUrl: true, preserveSelection: false });
+  if (document.activeElement === headerInputEl) {
+    const pos = hist.selection || { anchor: hist.value.length, focus: hist.value.length };
+    setSelectionOffsets(headerInputEl, pos.anchor, pos.focus);
+  }
+}
+
+function undoHistory() {
+  if (undoStack.length <= 1) return false;
+  redoStack.push(undoStack.pop());
+  applyHistoryEntry(undoStack[undoStack.length - 1]);
+  return true;
+}
+
+function redoHistory() {
+  if (redoStack.length === 0) return false;
+  const next = redoStack.pop();
+  undoStack.push(next);
+  applyHistoryEntry(next);
+  return true;
+}
+
+/**
+ * Analyze any header entry into a uniform plate model.
+ */
+function analyzeEntry(entry) {
+  const lower = entry.name.toLowerCase();
+  if (CACHE_CONTROL_LIKE.has(lower)) {
+    const { segments, tokens } = CC.parseHeader(entry.value);
+    CC.markDiagnostics(tokens);
+    const synthesis = CC.synthesize(tokens);
+    const useCase = CC.getUseCase(tokens);
+    const fact = lower === 'cache-control' ? CC.getArchiveFact(tokens) : null;
+    const timeline = CC.buildTimelineTracks(tokens);
+    return {
+      family: 'cache-control',
+      roles: CACHE_CONTROL_ROLES,
+      segments,
+      tokens,
+      synthesis: {
+        summary: synthesis.summary,
+        bestFor: useCase,
+        note: synthesis.note,
+        fact,
+      },
+      timeline,
+      cookieMatrix: null,
+    };
+  }
+
+  if (lower === 'set-cookie') {
+    const { segments, tokens } = parseSetCookieHeader(entry.value);
+    const diag = markSetCookieDiagnostics(tokens, entry.value);
+    const synthesis = synthesizeSetCookie(tokens, diag);
+    const cookieMatrix = buildCookieMatrix(tokens);
+    return {
+      family: 'set-cookie',
+      roles: SET_COOKIE_ROLES,
+      segments,
+      tokens,
+      synthesis,
+      timeline: null,
+      cookieMatrix,
+    };
+  }
+
+  const res = analyzeCompanionHeader(entry.canonicalName, entry.value);
+  return {
+    family: 'other',
+    roles: GENERIC_ROLES,
+    segments: res.segments,
+    tokens: res.tokens,
+    synthesis: res.synthesis,
+    timeline: null,
+    cookieMatrix: null,
+  };
+}
+
+function getEntrySeverity(entry) {
+  const analysis = analyzeEntry(entry);
+  if (analysis.tokens.some((t) => t.invalid)) return 'error';
+  if (analysis.tokens.some((t) => t.warn)) return 'warning';
+  return null;
+}
+
+function renderKeyRoles(roles) {
+  const frag = document.createDocumentFragment();
+  for (const item of roles) {
+    const row = document.createElement('div');
+    row.className = 'key-row';
+    row.dataset.role = item.role;
+
+    const dt = document.createElement('dt');
+    const dot = document.createElement('span');
+    dot.className = 'key-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    dt.append(dot, document.createTextNode(item.label));
+
+    const dd = document.createElement('dd');
+    item.examples.forEach((ex, idx) => {
+      if (idx > 0) dd.append(document.createTextNode(', '));
+      const code = document.createElement('code');
+      code.textContent = ex;
+      dd.append(code);
+    });
+
+    row.append(dt, dd);
+    frag.append(row);
+  }
+  keyRolesListEl.replaceChildren(frag);
+}
+
+function renderPresetsForFamily(family, activeValue) {
+  if (family === 'set-cookie') {
+    presetsDividerEl.hidden = true;
+    randomBtnEl.hidden = true;
+    const frag = document.createDocumentFragment();
+    for (const p of SET_COOKIE_PRESETS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'preset-btn';
+      btn.dataset.value = p.value;
+      btn.setAttribute('aria-pressed', String(activeValue.trim() === p.value));
+      btn.textContent = p.label;
+      frag.append(btn);
+    }
+    presetsEl.replaceChildren(frag);
+    return;
+  }
+
+  if (family === 'cache-control') {
+    presetsDividerEl.hidden = false;
+    randomBtnEl.hidden = false;
+    const frag = document.createDocumentFragment();
+    for (const p of CACHE_CONTROL_PRESETS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'preset-btn';
+      btn.dataset.value = p.value;
+      btn.setAttribute('aria-pressed', String(activeValue.trim() === p.value));
+      btn.textContent = p.label;
+      frag.append(btn);
+    }
+    presetsEl.replaceChildren(frag);
+    return;
+  }
+
+  // Other header families: offer quick switch presets back to key headers + multi-header demo
+  presetsDividerEl.hidden = true;
+  randomBtnEl.hidden = true;
+  const quickLinks = [
+    { label: 'Cache-Control', switchHeader: 'cache-control' },
+    { label: 'Set-Cookie', switchHeader: 'set-cookie' },
+    { label: 'Multi-header demo', action: 'multi-sample' },
+  ];
+  const frag = document.createDocumentFragment();
+  for (const q of quickLinks) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'preset-btn';
+    if (q.switchHeader) btn.dataset.switchHeader = q.switchHeader;
+    if (q.action) btn.dataset.switchAction = q.action;
+    btn.textContent = q.label;
+    frag.append(btn);
+  }
+  presetsEl.replaceChildren(frag);
+}
+
+function renderMultiHeaderBar() {
+  if (state.mode !== 'multi') {
+    multiBarEl.hidden = true;
+    rawBtnLabelEl.textContent = 'Paste block';
+    return;
+  }
+
+  multiBarEl.hidden = false;
+  rawBtnLabelEl.textContent = 'Edit raw';
+
+  const interplay = analyzeResponseInterplay(state.entries);
+  const populatedGroups = HEADER_GROUPS.filter((g) => getEntriesInGroup(g.id).length > 0);
+  if (!populatedGroups.some((g) => g.id === state.activeGroup) && populatedGroups.length > 0) {
+    state.activeGroup = populatedGroups[0].id;
+  }
+
+  // Group tabs
+  const tabFrag = document.createDocumentFragment();
+  for (const g of populatedGroups) {
+    const groupEntries = getEntriesInGroup(g.id);
+    const groupFindings = interplay.byGroup[g.id] || [];
+    let sev = null;
+    if (groupFindings.some((f) => f.severity === 'error') || groupEntries.some((e) => getEntrySeverity(e) === 'error')) {
+      sev = 'error';
+    } else if (groupFindings.some((f) => f.severity === 'warning') || groupEntries.some((e) => getEntrySeverity(e) === 'warning')) {
+      sev = 'warning';
+    }
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'group-tab';
+    btn.setAttribute('role', 'tab');
+    btn.setAttribute('aria-selected', String(g.id === state.activeGroup));
+    btn.dataset.group = g.id;
+    btn.append(document.createTextNode(g.label));
+
+    const countSpan = document.createElement('span');
+    countSpan.className = 'group-count';
+    countSpan.textContent = `(${groupEntries.length})`;
+    btn.append(countSpan);
+
+    if (sev) {
+      const dot = document.createElement('span');
+      dot.className = 'group-dot';
+      dot.dataset.severity = sev;
+      dot.setAttribute('aria-label', sev === 'error' ? 'has errors' : 'has warnings');
+      btn.append(dot);
+    }
+    tabFrag.append(btn);
+  }
+  groupTabsEl.replaceChildren(tabFrag);
+
+  // Interplay banner for active group
+  const activeFindings = interplay.byGroup[state.activeGroup] || [];
+  if (activeFindings.length > 0) {
+    interplayBannerEl.hidden = false;
+    const topSev = activeFindings.some((f) => f.severity === 'error')
+      ? 'error'
+      : activeFindings.some((f) => f.severity === 'warning')
+        ? 'warning'
+        : 'info';
+    interplayBannerEl.dataset.severity = topSev;
+    const frag = document.createDocumentFragment();
+    for (const f of activeFindings.slice(0, 3)) {
+      const p = document.createElement('p');
+      p.className = 'interplay-item';
+      p.dataset.severity = f.severity;
+      const label = document.createElement('span');
+      label.className = 'interplay-label';
+      label.textContent = f.severity === 'error' ? 'Conflict:' : f.severity === 'warning' ? 'Interplay:' : 'Note:';
+      p.append(label, document.createTextNode(f.message));
+      frag.append(p);
+    }
+    interplayBannerEl.replaceChildren(frag);
+  } else {
+    interplayBannerEl.hidden = true;
+    interplayBannerEl.replaceChildren();
+  }
+
+  // Header pager inside active group
+  const groupEntries = getEntriesInGroup(state.activeGroup);
+  let activeIdx = groupEntries.findIndex((e) => e.id === state.activeEntryId);
+  if (activeIdx === -1 && groupEntries.length > 0) {
+    activeIdx = 0;
+    state.activeEntryId = groupEntries[0].id;
+  }
+
+  const pagerFrag = document.createDocumentFragment();
+  groupEntries.forEach((entry) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'pager-item';
+    btn.dataset.entryId = entry.id;
+    btn.setAttribute('aria-current', String(entry.id === state.activeEntryId));
+
+    let label = entry.canonicalName;
+    if (entry.name === 'set-cookie' && groupEntries.filter((e) => e.name === 'set-cookie').length > 1) {
+      const parsed = parseSetCookieHeader(entry.value);
+      const pair = parsed.tokens.find((t) => t.kind === 'pair');
+      if (pair && pair.name) label = `Set-Cookie (${pair.name})`;
+    }
+    btn.append(document.createTextNode(label));
+
+    const sev = getEntrySeverity(entry);
+    if (sev) {
+      const dot = document.createElement('span');
+      dot.className = 'group-dot';
+      dot.dataset.severity = sev;
+      btn.append(dot);
+    }
+    pagerFrag.append(btn);
+  });
+  pagerItemsEl.replaceChildren(pagerFrag);
+
+  pagerPrevEl.disabled = activeIdx <= 0;
+  pagerNextEl.disabled = activeIdx < 0 || activeIdx >= groupEntries.length - 1;
+  pagerCountEl.textContent = groupEntries.length > 1 ? `${activeIdx + 1} / ${groupEntries.length}` : '';
+}
+
+function renderTokensIntoInput(segments) {
+  const frag = document.createDocumentFragment();
+  for (const seg of segments) {
+    const span = document.createElement('span');
+    if (seg.type === 'token') {
+      span.className = 'token';
+      span.dataset.role = seg.token.role || 'unknown';
+      span.dataset.index = String(seg.token.index);
+      const diagKind = seg.token.diagnostic || (seg.token.invalid ? 'error' : seg.token.warn ? 'warning' : '');
+      if (diagKind) span.dataset.diagnostic = diagKind;
+      span.textContent = seg.text;
+    } else {
+      span.className = 'token-sep';
+      span.textContent = seg.text;
+    }
+    frag.append(span);
+  }
+  headerInputEl.replaceChildren(frag);
+}
+
+function renderAnnotations(tokens) {
+  const frag = document.createDocumentFragment();
+  for (const token of tokens) {
+    const li = document.createElement('li');
+    li.className = 'annotation';
+    li.dataset.role = token.role || 'unknown';
+    li.dataset.index = String(token.index);
+    const diagKind = token.diagnostic || (token.invalid ? 'error' : token.warn ? 'warning' : '');
+    if (diagKind) li.dataset.diagnostic = diagKind;
+
+    const dot = document.createElement('span');
+    dot.className = 'annotation-dot';
+    dot.setAttribute('aria-hidden', 'true');
+
+    const content = document.createElement('div');
+    content.className = 'annotation-content';
+
+    const tokEl = document.createElement('span');
+    tokEl.className = 'annotation-token';
+    tokEl.textContent = token.raw;
+
+    const titleEl = document.createElement('h3');
+    titleEl.className = 'annotation-title';
+    titleEl.textContent = token.title;
+
+    const bodyEl = document.createElement('p');
+    bodyEl.className = 'annotation-body';
+    bodyEl.textContent = token.detail || token.body || '';
+
+    content.append(tokEl, titleEl, bodyEl);
+    li.append(dot, content);
+    frag.append(li);
+  }
+  annotationsEl.replaceChildren(frag);
+}
+
+function renderTimeline(tracks) {
+  if (!tracks || tracks.length === 0) {
+    timelineEl.hidden = true;
+    return;
+  }
+  timelineEl.hidden = false;
+  const frag = document.createDocumentFragment();
+  const caption = document.createElement('figcaption');
+  caption.className = 'visually-hidden';
+  caption.textContent = 'Relative caching lifecycle';
+  frag.append(caption);
+
+  for (const track of tracks) {
+    const row = document.createElement('div');
+    row.className = 'timeline-track';
+
+    const scopeEl = document.createElement('span');
+    scopeEl.className = 'timeline-scope';
+    scopeEl.textContent = track.scope;
+
+    const bar = document.createElement('ol');
+    bar.className = 'timeline-bar';
+    bar.setAttribute('role', 'list');
+    bar.setAttribute('aria-label', `${track.scope} lifecycle phases`);
+
+    for (const seg of track.segments) {
+      const li = document.createElement('li');
+      li.className = 'timeline-seg';
+      li.dataset.kind = seg.kind;
+      if (seg.tokenIndex !== null && seg.tokenIndex !== undefined) {
+        li.dataset.index = String(seg.tokenIndex);
+      }
+      li.style.flex = `${seg.weight.toFixed(2)} 1 0%`;
+      li.style.setProperty('--seg-start', `${seg.startPct.toFixed(2)}%`);
+      li.style.setProperty('--seg-width', `${seg.widthPct.toFixed(2)}%`);
+
+      const labelEl = document.createElement('span');
+      labelEl.className = 'timeline-seg-label';
+      labelEl.textContent = seg.label;
+
+      const trackEl = document.createElement('span');
+      trackEl.className = 'timeline-seg-track';
+      trackEl.setAttribute('aria-hidden', 'true');
+      const lineEl = document.createElement('span');
+      lineEl.className = 'timeline-seg-line';
+      trackEl.append(lineEl);
+
+      const tickEl = document.createElement('span');
+      tickEl.className = 'timeline-seg-tick';
+      if (seg.tick) {
+        const sr = document.createElement('span');
+        sr.className = 'visually-hidden';
+        sr.textContent = 'at ';
+        tickEl.append(sr, document.createTextNode(seg.tick));
+      }
+
+      li.append(labelEl, trackEl, tickEl);
+      bar.append(li);
+    }
+
+    row.append(scopeEl, bar);
+    frag.append(row);
+  }
+  timelineEl.replaceChildren(frag);
+}
+
+function renderCookieMatrix(rows) {
+  if (!rows || rows.length === 0) {
+    cookieMatrixEl.hidden = true;
+    cookieMatrixListEl.replaceChildren();
+    return;
+  }
+  cookieMatrixEl.hidden = false;
+  const frag = document.createDocumentFragment();
+  for (const row of rows) {
+    const div = document.createElement('div');
+    div.className = 'cookie-matrix-row';
+    div.dataset.tone = row.tone;
+    if (row.tokenIndex !== null && row.tokenIndex !== undefined) {
+      div.dataset.index = String(row.tokenIndex);
+    }
+
+    const dt = document.createElement('dt');
+    dt.className = 'cookie-matrix-label';
+    dt.textContent = row.label;
+
+    const dd = document.createElement('dd');
+    dd.className = 'cookie-matrix-value';
+    dd.textContent = row.value;
+
+    div.append(dt, dd);
+    frag.append(div);
+  }
+  cookieMatrixListEl.replaceChildren(frag);
+}
+
+function renderSynthesis(synthesis) {
+  synthesisTextEl.textContent = synthesis.summary || '';
+
+  if (synthesis.bestFor) {
+    synthesisUseEl.hidden = false;
+    const text = synthesis.bestFor.trim();
+    synthesisUseEl.textContent = /^best for\b/i.test(text)
+      ? text
+      : `Best for ${text.charAt(0).toLowerCase()}${text.slice(1)}`;
+  } else {
+    synthesisUseEl.hidden = true;
+    synthesisUseEl.textContent = '';
+  }
+
+  if (synthesis.note) {
+    synthesisNoteEl.hidden = false;
+    const noteText = synthesis.note.trim();
+    synthesisNoteEl.textContent = /^note:/i.test(noteText) ? noteText : `Note: ${noteText}`;
+    synthesisFactEl.hidden = true;
+  } else {
+    synthesisNoteEl.hidden = true;
+    synthesisNoteEl.textContent = '';
+    if (synthesis.fact) {
+      synthesisFactEl.hidden = false;
+      synthesisFactEl.replaceChildren();
+      synthesisFactEl.append(document.createTextNode('Fact: '));
+      if (typeof synthesis.fact === 'string') {
+        synthesisFactEl.append(document.createTextNode(synthesis.fact));
+      } else {
+        synthesisFactEl.append(document.createTextNode(synthesis.fact.text || ''));
+        if (synthesis.fact.source) {
+          const cite = document.createElement('cite');
+          cite.className = 'synthesis-fact-source';
+          const link = document.createElement('a');
+          link.href = 'https://httparchive.org';
+          link.rel = 'noopener';
+          link.textContent = 'HTTP Archive';
+          cite.append(document.createTextNode(' ('), link, document.createTextNode(`, ${CC.ARCHIVE_STATS.label})`));
+          synthesisFactEl.append(cite);
+        }
+      }
+    } else {
+      synthesisFactEl.hidden = true;
+    }
+  }
+}
+
+// Bracket & ledger layout engine (preserved from app.js)
+// TODO(baseline/text-fit): Remove supportsTextFit guard and applyTextFitFallback().
+const supportsTextFit =
+  typeof CSS !== 'undefined' &&
+  typeof CSS.supports === 'function' &&
+  CSS.supports('text-fit', 'shrink per-line-all 40%');
+
+function applyTextFitFallback() {
+  if (supportsTextFit || window.innerWidth < 760) {
+    headerEditorEl.style.removeProperty('--text-fit-scale');
+    return;
+  }
+  headerEditorEl.style.removeProperty('--text-fit-scale');
+  const available = explainerEl.clientWidth;
+  const natural = headerInputEl.scrollWidth;
+  if (natural > available && available > 0) {
+    const scale = Math.max(0.4, (available - 8) / natural);
+    headerEditorEl.style.setProperty('--text-fit-scale', scale.toFixed(4));
+  }
+}
+
+function layoutDiagram() {
+  applyTextFitFallback();
+  const n = currentTokens.length;
+  const tokenEls = Array.from(headerInputEl.querySelectorAll('.token'));
+  const annotationEls = Array.from(annotationsEl.querySelectorAll('.annotation'));
+
+  if (n === 0 || tokenEls.length !== n || annotationEls.length !== n) {
+    diagramShellEl.dataset.mode = 'ledger';
+    explainerEl.dataset.layout = 'ledger';
+    delete diagramShellEl.dataset.positioned;
+    diagramShellEl.style.height = '';
+    diagramSvgEl.replaceChildren();
+    return;
+  }
+
+  const isWide = window.innerWidth >= 760;
+  const tokenRects = tokenEls.map((el) => el.getBoundingClientRect());
+  const singleLine = tokenRects.every((r) => Math.abs(r.top - tokenRects[0].top) < 10);
+  const useBrackets = isWide && singleLine && n <= 5;
+
+  if (!useBrackets) {
+    diagramShellEl.dataset.mode = 'ledger';
+    explainerEl.dataset.layout = 'ledger';
+    delete diagramShellEl.dataset.positioned;
+    diagramShellEl.style.height = '';
+    diagramSvgEl.replaceChildren();
+    annotationEls.forEach((el) => {
+      el.style.left = '';
+      el.style.top = '';
+      el.style.width = '';
+    });
+    return;
+  }
+
+  diagramShellEl.dataset.mode = 'brackets';
+  explainerEl.dataset.layout = 'brackets';
+  const shellRect = diagramShellEl.getBoundingClientRect();
+  const shellWidth = shellRect.width;
+  const colGap = 16;
+  const minColWidth = 148;
+  const maxColWidth = n === 1 ? 360 : n === 2 ? 280 : 230;
+
+  const spans = tokenRects.map((rect, i) => {
+    const x0 = Math.max(0, rect.left - shellRect.left);
+    const x1 = Math.min(shellWidth, rect.right - shellRect.left);
+    const mid = (x0 + x1) / 2;
+    const desiredWidth = Math.max(minColWidth, Math.min(maxColWidth, Math.max(x1 - x0, 210)));
+    return { index: i, role: currentTokens[i].role, x0, x1, mid, colWidth: desiredWidth };
+  });
+
+  const placements = spans.map((s) => {
+    const preferLeft = s.x1 - s.x0 > s.colWidth ? s.mid - 16 : s.x0;
+    return { ...s, left: Math.max(0, Math.min(shellWidth - s.colWidth, preferLeft)) };
+  });
+
+  for (let i = 1; i < placements.length; i++) {
+    const minLeft = placements[i - 1].left + placements[i - 1].colWidth + colGap;
+    if (placements[i].left < minLeft) placements[i].left = minLeft;
+  }
+
+  const last = placements[placements.length - 1];
+  if (last.left + last.colWidth > shellWidth) {
+    last.left = Math.max(0, shellWidth - last.colWidth);
+    for (let i = placements.length - 2; i >= 0; i--) {
+      const maxLeft = placements[i + 1].left - placements[i].colWidth - colGap;
+      if (placements[i].left > maxLeft) placements[i].left = Math.max(0, maxLeft);
+    }
+  }
+
+  const bracketY = 12;
+  const baseStem = 46;
+  const stepDelta = n <= 3 ? 28 : 22;
+  const svgNS = 'http://www.w3.org/2000/svg';
+  diagramSvgEl.replaceChildren();
+
+  const dotYs = placements.map((_, i) => bracketY + baseStem + i * stepDelta);
+  placements.forEach((p, i) => {
+    const annEl = annotationEls[i];
+    annEl.style.width = `${p.colWidth}px`;
+    annEl.style.left = `${p.left}px`;
+    annEl.style.top = `${dotYs[i] + 14}px`;
+  });
+
+  let maxBottom = 0;
+  placements.forEach((_, i) => {
+    maxBottom = Math.max(maxBottom, dotYs[i] + 14 + annotationEls[i].offsetHeight);
+  });
+
+  placements.forEach((p, i) => {
+    const dotY = dotYs[i];
+    const anchorX = (p.mid >= p.left + 2 && p.mid <= p.left + p.colWidth - 20) ? p.mid : p.left + 4;
+    const colorVar = `var(${ROLE_COLORS[p.role] || '--role-unknown'})`;
+    const g = document.createElementNS(svgNS, 'g');
+    g.setAttribute('class', 'bracket-group');
+    g.dataset.index = String(p.index);
+    if (currentTokens[i].diagnostic === 'superseded') g.setAttribute('opacity', '0.62');
+
+    const bx0 = Math.round(p.x0) + 0.5;
+    const bx1 = Math.round(p.x1) - 0.5;
+    const by = bracketY + 0.5;
+    const midX = Math.round(p.mid) + 0.5;
+    const ax = Math.round(anchorX) + 0.5;
+
+    const bracketPath = document.createElementNS(svgNS, 'path');
+    bracketPath.setAttribute('d', `M ${bx0} 0 L ${bx0} ${by} L ${bx1} ${by} L ${bx1} 0`);
+    bracketPath.setAttribute('fill', 'none');
+    bracketPath.setAttribute('stroke', colorVar);
+    bracketPath.setAttribute('stroke-width', '1.25');
+    bracketPath.setAttribute('stroke-linecap', 'square');
+
+    const stemPath = document.createElementNS(svgNS, 'path');
+    if (Math.abs(midX - ax) > 1.5) {
+      const jogY = Math.round(bracketY + (dotY - bracketY) * 0.45) + 0.5;
+      stemPath.setAttribute('d', `M ${midX} ${by} L ${midX} ${jogY} L ${ax} ${jogY} L ${ax} ${dotY}`);
+    } else {
+      stemPath.setAttribute('d', `M ${midX} ${by} L ${midX} ${dotY}`);
+    }
+    stemPath.setAttribute('fill', 'none');
+    stemPath.setAttribute('stroke', colorVar);
+    stemPath.setAttribute('stroke-width', '1.25');
+
+    const dot = document.createElementNS(svgNS, 'circle');
+    dot.setAttribute('cx', String(ax));
+    dot.setAttribute('cy', String(dotY));
+    dot.setAttribute('r', '3.1');
+    dot.setAttribute('fill', colorVar);
+
+    g.append(bracketPath, stemPath, dot);
+    diagramSvgEl.appendChild(g);
+  });
+
+  const finalHeight = Math.max(210, Math.ceil(maxBottom));
+  diagramSvgEl.setAttribute('height', String(finalHeight));
+  diagramShellEl.style.height = `${finalHeight}px`;
+  diagramShellEl.dataset.positioned = 'true';
+}
+
+function scheduleLayout() {
+  if (layoutRafId !== null) cancelAnimationFrame(layoutRafId);
+  layoutRafId = requestAnimationFrame(() => {
+    layoutRafId = null;
+    layoutDiagram();
+  });
+}
+
+function setActiveIndex(index) {
+  if (index === null || index === undefined) {
+    delete explainerEl.dataset.activeIndex;
+  } else {
+    explainerEl.dataset.activeIndex = String(index);
+  }
+  const idxStr = String(index);
+  headerInputEl.querySelectorAll('.token').forEach((el) => { el.dataset.active = String(el.dataset.index === idxStr); });
+  annotationsEl.querySelectorAll('.annotation').forEach((el) => { el.dataset.active = String(el.dataset.index === idxStr); });
+  diagramSvgEl.querySelectorAll('.bracket-group').forEach((el) => { el.dataset.active = String(el.dataset.index === idxStr); });
+  timelineEl.querySelectorAll('.timeline-seg').forEach((el) => { el.dataset.active = String(el.dataset.index === idxStr); });
+  cookieMatrixListEl.querySelectorAll('.cookie-matrix-row').forEach((el) => { el.dataset.active = String(el.dataset.index === idxStr); });
+}
+
+function syncUrl() {
+  clearTimeout(urlSyncTimer);
+  urlSyncTimer = setTimeout(() => {
+    if (state.mode === 'multi') {
+      // Avoid syncing raw multi-header dumps (which may contain live cookies) to the URL bar automatically
+      return;
+    }
+    const entry = getActiveEntry();
+    const url = new URL(window.location.href);
+    url.hash = '';
+    const trimmed = entry.value.trim();
+
+    if (entry.name === 'cache-control') {
+      url.pathname = '/';
+      url.searchParams.delete('h');
+      if (!trimmed || trimmed === CC.DEFAULT_HEADER) url.searchParams.delete('v');
+      else url.searchParams.set('v', trimmed);
+    } else if (HEADER_TO_PATH[entry.name]) {
+      url.pathname = HEADER_TO_PATH[entry.name];
+      url.searchParams.delete('h');
+      if (!trimmed || trimmed === HEADER_DEFAULTS[entry.name]) url.searchParams.delete('v');
+      else url.searchParams.set('v', trimmed);
+    } else {
+      url.pathname = '/';
+      url.searchParams.set('h', entry.name);
+      if (trimmed) url.searchParams.set('v', trimmed);
+      else url.searchParams.delete('v');
+    }
+
+    // Never auto-sync a Set-Cookie containing a detected secret into the address bar
+    if (entry.name === 'set-cookie' && redactSetCookieHeader(trimmed).redacted) {
+      return;
+    }
+    history.replaceState(null, '', url.toString());
+  }, 180);
+}
+
+function renderActive({ syncUrl: shouldSync = false, preserveSelection = false } = {}) {
+  const entry = getActiveEntry();
+  const savedSel = preserveSelection && document.activeElement === headerInputEl
+    ? getSelectionOffsets(headerInputEl)
+    : null;
+
+  brandNameEl.textContent = entry.canonicalName;
+  headerInputLabelEl.textContent = `${entry.canonicalName} header value`;
+  headerInputEl.dataset.placeholder = HEADER_DEFAULTS[entry.name] || 'Enter header value';
+
+  headerSwitcherEl.querySelectorAll('[data-switch-header]').forEach((btn) => {
+    btn.setAttribute('aria-current', String(state.mode === 'single' && btn.dataset.switchHeader === entry.name));
+  });
+
+  renderMultiHeaderBar();
+
+  const analysis = analyzeEntry(entry);
+  currentTokens = analysis.tokens;
+
+  renderKeyRoles(analysis.roles);
+  renderTokensIntoInput(analysis.segments);
+  headerInputEl.setAttribute('aria-invalid', String(analysis.tokens.some((t) => t.invalid)));
+
+  if (savedSel && document.activeElement === headerInputEl) {
+    setSelectionOffsets(headerInputEl, savedSel.anchor, savedSel.focus);
+  }
+
+  renderAnnotations(analysis.tokens);
+  renderSynthesis(analysis.synthesis);
+  renderTimeline(analysis.timeline);
+  renderCookieMatrix(analysis.cookieMatrix);
+  renderPresetsForFamily(analysis.family, entry.value);
+
+  scheduleLayout();
+  if (shouldSync) syncUrl();
+}
+
+function loadRawBlock(rawText, { syncUrl: shouldSync = true } = {}) {
+  const current = getActiveEntry();
+  const parsed = parseRawHttpHeaders(rawText, { defaultHeader: current ? current.name : 'cache-control' });
+  state.mode = parsed.mode;
+  state.statusLine = parsed.statusLine;
+  state.entries = parsed.entries;
+  state.activeGroup = parsed.entries[0].group;
+  state.activeEntryId = parsed.entries[0].id;
+  if (state.mode === 'multi' && (window.location.pathname !== '/' || window.location.search)) {
+    history.replaceState(null, '', '/');
+  }
+  recordHistory(parsed.entries[0].value, { anchor: parsed.entries[0].value.length, focus: parsed.entries[0].value.length });
+  renderActive({ syncUrl: shouldSync });
+}
+
+function switchToSingleHeader(headerName, valueOverride = null) {
+  const lower = headerName.toLowerCase();
+  const value = valueOverride !== null ? valueOverride : (HEADER_DEFAULTS[lower] || '');
+  state.mode = 'single';
+  state.statusLine = null;
+  state.entries = [{
+    id: `${lower}-0`,
+    name: lower,
+    canonicalName: canonicalHeaderName(lower),
+    value,
+    group: classifyHeaderGroup(lower),
+  }];
+  state.activeGroup = state.entries[0].group;
+  state.activeEntryId = state.entries[0].id;
+  recordHistory(value, { anchor: value.length, focus: value.length });
+  renderActive({ syncUrl: true });
+  announce(`Switched to ${canonicalHeaderName(lower)}.`);
+}
+
+function openRawDialog() {
+  rawDialogInputEl.value = serializeHttpHeaders(state.entries, state.statusLine);
+  rawDialogEl.showModal();
+  rawDialogInputEl.focus();
+}
+
+// Header switcher popover
+headerSwitcherEl.addEventListener('click', (e) => {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  if (typeof headerSwitcherEl.hidePopover === 'function') {
+    try { headerSwitcherEl.hidePopover(); } catch {}
+  }
+  if (btn.dataset.switchHeader) {
+    switchToSingleHeader(btn.dataset.switchHeader);
+  } else if (btn.dataset.switchAction === 'multi-sample') {
+    loadRawBlock(SAMPLE_MULTI_RESPONSE, { syncUrl: false });
+    announce('Loaded multi-header HTTP response example.');
+  } else if (btn.dataset.switchAction === 'open-raw') {
+    openRawDialog();
+  }
+});
+
+// Top-bar Paste block / Edit raw button
+rawBtnEl.addEventListener('click', openRawDialog);
+
+// Raw dialog wiring (MWG light-dismiss-a-dialog)
+rawDialogCloseEl.addEventListener('click', () => rawDialogEl.close());
+rawDialogCancelEl.addEventListener('click', () => rawDialogEl.close());
+rawDialogSampleEl.addEventListener('click', () => {
+  rawDialogInputEl.value = SAMPLE_MULTI_RESPONSE;
+  rawDialogInputEl.focus();
+});
+rawDialogFormEl.addEventListener('submit', () => {
+  const text = rawDialogInputEl.value.trim();
+  if (text) {
+    loadRawBlock(text, { syncUrl: true });
+    announce(`Parsed ${state.entries.length} HTTP header${state.entries.length === 1 ? '' : 's'}.`);
+  }
+});
+
+// TODO(baseline/dialog-closedby): Remove manual backdrop click fallback once closedby="any" is Baseline Widely Available.
+if (!('closedBy' in HTMLDialogElement.prototype)) {
+  rawDialogEl.addEventListener('click', (event) => {
+    if (event.target !== rawDialogEl) return;
+    const rect = rawDialogEl.getBoundingClientRect();
+    const inside = (
+      rect.top <= event.clientY && event.clientY <= rect.top + rect.height &&
+      rect.left <= event.clientX && event.clientX <= rect.left + rect.width
+    );
+    if (!inside) rawDialogEl.close();
+  });
+}
+
+// Group tabs & header pager
+groupTabsEl.addEventListener('click', (e) => {
+  const tab = e.target.closest('.group-tab[data-group]');
+  if (!tab) return;
+  const groupId = tab.dataset.group;
+  const entries = getEntriesInGroup(groupId);
+  if (entries.length === 0) return;
+  state.activeGroup = groupId;
+  state.activeEntryId = entries[0].id;
+  renderActive({ syncUrl: false });
+});
+
+pagerItemsEl.addEventListener('click', (e) => {
+  const btn = e.target.closest('.pager-item[data-entry-id]');
+  if (!btn) return;
+  state.activeEntryId = btn.dataset.entryId;
+  renderActive({ syncUrl: false });
+});
+
+function stepPager(delta) {
+  if (state.mode !== 'multi') return;
+  const groupEntries = getEntriesInGroup(state.activeGroup);
+  const idx = groupEntries.findIndex((e) => e.id === state.activeEntryId);
+  const nextIdx = idx + delta;
+  if (nextIdx >= 0 && nextIdx < groupEntries.length) {
+    state.activeEntryId = groupEntries[nextIdx].id;
+    renderActive({ syncUrl: false });
+  }
+}
+
+pagerPrevEl.addEventListener('click', () => stepPager(-1));
+pagerNextEl.addEventListener('click', () => stepPager(1));
+
+// Presets & Random dice
+presetsEl.addEventListener('click', (e) => {
+  const btn = e.target.closest('.preset-btn');
+  if (!btn) return;
+  if (btn.dataset.switchHeader) {
+    switchToSingleHeader(btn.dataset.switchHeader);
+    return;
+  }
+  if (btn.dataset.switchAction === 'multi-sample') {
+    loadRawBlock(SAMPLE_MULTI_RESPONSE, { syncUrl: false });
+    return;
+  }
+  if (btn.dataset.value !== undefined) {
+    const entry = getActiveEntry();
+    entry.value = btn.dataset.value;
+    recordHistory(entry.value, { anchor: entry.value.length, focus: entry.value.length });
+    renderActive({ syncUrl: true });
+    announce(`Loaded preset: ${btn.textContent}`);
+  }
+});
+
+function renderDiePips(face) {
+  if (!diceIconEl || !dicePipsEl) return;
+  const coords = CC.DICE_PIPS[face] || CC.DICE_PIPS[5];
+  const svgNS = 'http://www.w3.org/2000/svg';
+  dicePipsEl.replaceChildren(...coords.map(([cx, cy]) => {
+    const c = document.createElementNS(svgNS, 'circle');
+    c.setAttribute('cx', String(cx));
+    c.setAttribute('cy', String(cy));
+    c.setAttribute('r', '0.9');
+    return c;
+  }));
+  diceIconEl.dataset.face = String(face);
+}
+
+randomBtnEl?.addEventListener('click', () => {
+  const nextFace = CC.nextDieFace(currentDieFace);
+  currentDieFace = nextFace;
+  clearTimeout(diceSwapTimer);
+  const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduced) {
+    renderDiePips(nextFace);
+  } else if (diceIconEl) {
+    diceIconEl.style.setProperty('--dice-spin-dir', Math.random() < 0.5 ? '1' : '-1');
+    diceIconEl.classList.remove('is-rolling');
+    void diceIconEl.getBoundingClientRect();
+    diceIconEl.classList.add('is-rolling');
+    diceSwapTimer = setTimeout(() => { renderDiePips(nextFace); }, 140);
+  }
+  const entry = getActiveEntry();
+  const picked = nextRandomHeader(entry.value);
+  entry.value = picked;
+  recordHistory(picked, { anchor: picked.length, focus: picked.length });
+  renderActive({ syncUrl: true });
+  announce(`Loaded real-world example: ${picked}`);
+});
+
+brandLinkEl.addEventListener('click', (e) => {
+  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+  e.preventDefault();
+  switchToSingleHeader('cache-control', CC.DEFAULT_HEADER);
+});
+
+// Inline editor events (including smart multi-line paste!)
+headerInputEl.addEventListener('compositionstart', () => { isComposing = true; });
+headerInputEl.addEventListener('compositionend', () => {
+  isComposing = false;
+  const entry = getActiveEntry();
+  entry.value = getHeaderValue();
+  recordHistory(entry.value, getSelectionOffsets(headerInputEl));
+  renderActive({ syncUrl: true, preserveSelection: true });
+});
+
+headerInputEl.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    if (e.isComposing || e.keyCode === 229) return;
+    e.preventDefault();
+    return;
+  }
+  if ((e.metaKey || e.ctrlKey) && !e.altKey) {
+    const key = e.key.toLowerCase();
+    if (key === 'b' || key === 'i' || key === 'u') e.preventDefault();
+  }
+});
+
+headerInputEl.addEventListener('paste', (e) => {
+  e.preventDefault();
+  const rawPasted = e.clipboardData?.getData('text/plain') || '';
+  const trimmed = rawPasted.trim();
+
+  // If the user pastes a multi-line HTTP block or a named header (e.g. "Set-Cookie: ..."), handle automatically!
+  const looksMulti = trimmed.includes('\n') && /^([A-Za-z][A-Za-z0-9-]*\s*:|HTTP\/\d)/im.test(trimmed);
+  const namedMatch = !trimmed.includes('\n') && /^([A-Za-z][A-Za-z0-9-]*)\s*:\s*(.*)$/.exec(trimmed);
+  if (looksMulti) {
+    loadRawBlock(trimmed, { syncUrl: false });
+    announce(`Parsed ${state.entries.length} HTTP headers from pasted block.`);
+    return;
+  }
+  if (namedMatch && !trimmed.slice(0, trimmed.indexOf(':')).includes('=')) {
+    const pastedName = namedMatch[1].toLowerCase();
+    const pastedVal = namedMatch[2].trim();
+    if (state.mode === 'single' && pastedName !== getActiveEntry().name) {
+      switchToSingleHeader(pastedName, pastedVal);
+      return;
+    }
+  }
+
+  const pasted = rawPasted.replace(/[\r\n]+/g, ' ');
+  const cur = getHeaderValue();
+  const sel = getSelectionOffsets(headerInputEl);
+  const start = sel ? Math.min(sel.anchor, sel.focus) : cur.length;
+  const end = sel ? Math.max(sel.anchor, sel.focus) : cur.length;
+  const next = cur.slice(0, start) + pasted + cur.slice(end);
+  const caret = start + pasted.length;
+  const entry = getActiveEntry();
+  entry.value = next;
+  recordHistory(next, { anchor: caret, focus: caret });
+  renderActive({ syncUrl: true, preserveSelection: false });
+  setSelectionOffsets(headerInputEl, caret, caret);
+});
+
+headerInputEl.addEventListener('input', (e) => {
+  if (e.isComposing || isComposing) return;
+  const entry = getActiveEntry();
+  entry.value = getHeaderValue();
+  recordHistory(entry.value, getSelectionOffsets(headerInputEl), { coalesce: true });
+  renderActive({ syncUrl: true, preserveSelection: true });
+});
+
+// Keyboard shortcuts: Cmd/Ctrl+K to edit, Cmd/Ctrl+Z undo/redo
+document.addEventListener('keydown', (e) => {
+  if (e.defaultPrevented || e.isComposing) return;
+  const mod = e.metaKey || e.ctrlKey;
+  if (!mod || e.altKey) return;
+  const key = e.key.toLowerCase();
+  if (!e.shiftKey && key === 'k') {
+    e.preventDefault();
+    headerInputEl.focus();
+    selectAllHeader();
+    return;
+  }
+  const target = e.target;
+  const inHeaderInput = target === headerInputEl || (target instanceof Node && headerInputEl.contains(target));
+  const inOtherEditable = !inHeaderInput && target instanceof Element && (target.matches('input, textarea, select') || target.isContentEditable);
+  if (inOtherEditable) return;
+  if (key === 'z' && !e.shiftKey) {
+    if (undoHistory()) e.preventDefault();
+  } else if ((key === 'z' && e.shiftKey) || (key === 'y' && !e.shiftKey)) {
+    if (redoHistory()) e.preventDefault();
+  }
+});
+
+// Copy link with automatic secret redaction
+const copyTimers = new WeakMap();
+let lastCopyMessage = '';
+
+function reportCopy(button, ok, label = null) {
+  const tip = button.nextElementSibling;
+  const wasShowing = button.hasAttribute('data-copied') || button.hasAttribute('data-failed');
+  clearTimeout(copyTimers.get(button));
+  button.removeAttribute('data-copied');
+  button.removeAttribute('data-failed');
+
+  let message = ok ? (label || 'Copied') : 'Copy failed';
+  if (message === lastCopyMessage) message += '\u200B';
+  lastCopyMessage = message;
+
+  if (!wasShowing) {
+    tip.textContent = '';
+    void button.offsetWidth;
+  }
+  button.setAttribute(ok ? 'data-copied' : 'data-failed', '');
+  requestAnimationFrame(() => { tip.textContent = message; });
+
+  copyTimers.set(button, setTimeout(() => {
+    button.removeAttribute('data-copied');
+    button.removeAttribute('data-failed');
+    tip.textContent = '';
+  }, 2200));
+}
+
+function encodeBase64Url(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = '';
+  bytes.forEach((b) => { bin += String.fromCharCode(b); });
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function decodeBase64Url(b64) {
+  const norm = b64.replace(/-/g, '+').replace(/_/g, '/');
+  const bin = atob(norm);
+  const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
+}
+
+async function copyShareLink(button) {
+  const url = new URL(window.location.origin);
+  let redacted = false;
+
+  if (state.mode === 'multi') {
+    const safe = redactHeaderEntries(state.entries);
+    redacted = safe.redactedCount > 0;
+    const serialized = serializeHttpHeaders(safe.entries, state.statusLine);
+    url.pathname = '/';
+    url.hash = `b=${encodeBase64Url(serialized)}`;
+  } else {
+    const entry = getActiveEntry();
+    let val = entry.value.trim();
+    if (entry.name === 'set-cookie') {
+      const safe = redactSetCookieHeader(val);
+      val = safe.value;
+      redacted = safe.redacted;
+    }
+    if (entry.name === 'cache-control') {
+      url.pathname = '/';
+      if (val && val !== CC.DEFAULT_HEADER) url.searchParams.set('v', val);
+    } else if (HEADER_TO_PATH[entry.name]) {
+      url.pathname = HEADER_TO_PATH[entry.name];
+      if (val && val !== HEADER_DEFAULTS[entry.name]) url.searchParams.set('v', val);
+    } else {
+      url.pathname = '/';
+      url.searchParams.set('h', entry.name);
+      if (val) url.searchParams.set('v', val);
+    }
+  }
+
+  try {
+    await navigator.clipboard.writeText(url.toString());
+    reportCopy(button, true, redacted ? 'Copied (redacted)' : 'Copied');
+  } catch {
+    reportCopy(button, false);
+  }
+}
+
+if ('CommandEvent' in window) {
+  document.addEventListener('command', (event) => {
+    if (event.command === '--copy-link') copyShareLink(event.source);
+  }, true);
+} else {
+  // TODO(baseline/invoker-commands): Remove click fallback branch and listen only to CommandEvent.
+  document.addEventListener('click', (event) => {
+    if (event.defaultPrevented) return;
+    const button = event.target.closest('button[command="--copy-link"]');
+    if (button) copyShareLink(button);
+  });
+}
+
+// Delegated hover sync across annotations, timeline, and cookie matrix
+for (const container of [annotationsEl, timelineEl, cookieMatrixListEl]) {
+  container.addEventListener('pointerover', (e) => {
+    if (e.pointerType === 'touch') return;
+    const item = e.target.closest('[data-index]');
+    if (item) setActiveIndex(Number(item.dataset.index));
+  });
+  container.addEventListener('pointerout', (e) => {
+    if (e.pointerType === 'touch') return;
+    const item = e.target.closest('[data-index]');
+    if (item && (!e.relatedTarget || !item.contains(e.relatedTarget))) {
+      setActiveIndex(null);
+    }
+  });
+}
+
+// Relayout on resize and font load
+let lastObservedWidth = explainerEl.clientWidth;
+new ResizeObserver((entries) => {
+  const nextWidth = Math.round(entries[0].contentRect.width);
+  if (nextWidth !== lastObservedWidth) {
+    lastObservedWidth = nextWidth;
+    scheduleLayout();
+  }
+}).observe(explainerEl);
+window.addEventListener('resize', scheduleLayout);
+if (document.fonts && document.fonts.ready) {
+  document.fonts.ready.then(scheduleLayout);
+}
+
+// TODO(baseline/popover): Remove conditional @oddbird/popover-polyfill loader.
+if (!Object.hasOwn(HTMLElement.prototype, 'popover')) {
+  const s = document.createElement('script');
+  s.type = 'module';
+  s.src = 'https://unpkg.com/@oddbird/popover-polyfill@0.7.0/dist/popover.min.js';
+  s.integrity = 'sha384-4ajxWN/BMk6RM21IEglrf+K1CO1ORCeIiqR2Bdjk47bpiDRKCzilaXG8ldul3GzL';
+  s.crossOrigin = 'anonymous';
+  document.head.appendChild(s);
+}
+
+// Bootstrap from URL (hash multi-header block, path route, or ?h=&v= query)
+try {
+  const params = new URLSearchParams(window.location.search);
+  const hash = window.location.hash || '';
+  const pathHeader = PATH_TO_HEADER[window.location.pathname.replace(/\/+$/, '') || '/'];
+  const paramHeader = params.get('h');
+  const paramValue = params.get('v');
+
+  if (hash.startsWith('#b=')) {
+    try {
+      const decoded = decodeBase64Url(hash.slice(3));
+      loadRawBlock(decoded, { syncUrl: false });
+    } catch {
+      renderActive({ syncUrl: false });
+    }
+  } else if (pathHeader || paramHeader) {
+    const targetHeader = (paramHeader || pathHeader).toLowerCase();
+    const initialVal = paramValue !== null ? paramValue : (HEADER_DEFAULTS[targetHeader] || '');
+    switchToSingleHeader(targetHeader, initialVal);
+  } else if (paramValue && paramValue !== CC.DEFAULT_HEADER) {
+    loadRawBlock(paramValue, { syncUrl: false });
+  } else {
+    // Hydrate pre-rendered default Cache-Control plate without DOM thrash
+    const { tokens } = CC.parseHeader(CC.DEFAULT_HEADER);
+    CC.markDiagnostics(tokens);
+    currentTokens = tokens;
+    recordHistory(CC.DEFAULT_HEADER, { anchor: CC.DEFAULT_HEADER.length, focus: CC.DEFAULT_HEADER.length });
+    scheduleLayout();
+  }
+} finally {
+  delete document.documentElement.dataset.customLoading;
+}

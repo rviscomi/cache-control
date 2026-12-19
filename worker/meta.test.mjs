@@ -33,4 +33,15 @@ describe("worker/meta", () => {
     assert.ok(meta.description.length <= 180);
     assert.ok(meta.imageAlt.length <= 220);
   });
+
+  it("builds dynamic social metadata for Set-Cookie and redacts high-entropy secrets", () => {
+    const meta = buildMetaForHeader(
+      "session=9f86d081884c7d659a2feaa0c55ad015; Path=/; Secure; HttpOnly; SameSite=Lax",
+      "set-cookie"
+    );
+    assert.match(meta.title, /^Set-Cookie: session=<redacted>/);
+    assert.doesNotMatch(meta.imageUrl, /9f86d081884c7d659a2feaa0c55ad015/);
+    assert.match(meta.pageUrl, /^https:\/\/headers\.rviscomi\.dev\/set-cookie\?v=/);
+    assert.match(meta.imageUrl, /h=set-cookie&v=/);
+  });
 });

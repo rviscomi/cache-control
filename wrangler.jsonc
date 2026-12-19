@@ -6,6 +6,10 @@
   "compatibility_flags": ["nodejs_compat"],
   "routes": [
     {
+      "pattern": "headers.rviscomi.dev",
+      "custom_domain": true
+    },
+    {
       "pattern": "cache-control.rviscomi.dev",
       "custom_domain": true
     }
@@ -13,7 +17,7 @@
   "assets": {
     "directory": ".",
     "binding": "ASSETS",
-    "run_worker_first": ["/", "/index.html", "/og.png"]
+    "run_worker_first": ["/", "/index.html", "/cache-control", "/set-cookie", "/cookie", "/csp", "/hsts", "/og.png"]
   },
   "rules": [
     {

@@ -5,9 +5,10 @@ import jbMono500 from "@fontsource/jetbrains-mono/files/jetbrains-mono-latin-500
 import hanken400 from "@fontsource/hanken-grotesk/files/hanken-grotesk-latin-400-normal.woff";
 import hanken500 from "@fontsource/hanken-grotesk/files/hanken-grotesk-latin-500-normal.woff";
 import hanken600 from "@fontsource/hanken-grotesk/files/hanken-grotesk-latin-600-normal.woff";
+import { analyzeForMeta } from "./meta.mjs";
 import app from "../app.js";
 
-const { parseHeader, markDiagnostics, synthesize, buildTimelineTracks } = app;
+const { buildTimelineTracks } = app;
 
 const COLORS = {
   bg: "#141412",
@@ -355,7 +356,7 @@ function buildTimelineBar(tokens) {
   );
 }
 
-function buildWrappedPlate(tokens, synthesis) {
+function buildWrappedPlate(tokens, synthesis, sep = ", ") {
   const shown = [];
   let charBudget = 0;
   for (const tok of tokens) {
@@ -442,7 +443,7 @@ function buildWrappedPlate(tokens, synthesis) {
             },
             truncateText(tok.raw, 42)
           ),
-          hasMore ? h("span", { style: { color: COLORS.inkSubtle } }, ", ") : null
+          hasMore ? h("span", { style: { color: COLORS.inkSubtle } }, sep) : null
         );
       }),
       hiddenCount > 0
@@ -484,17 +485,18 @@ function buildWrappedPlate(tokens, synthesis) {
   );
 }
 
-export async function renderOgPng(rawHeader) {
-  const { segments, tokens } = parseHeader(rawHeader);
-  markDiagnostics(tokens);
-  const synthesis = synthesize(tokens);
+export async function renderOgPng(rawHeader, headerName = "cache-control") {
+  const { canonical, segments, tokens, synthesis } = analyzeForMeta(rawHeader, headerName);
 
   const fullText = buildDisplayText(segments);
   const useBrackets = tokens.length >= 1 && tokens.length <= 3 && fullText.length <= 52;
 
+  const sep = ["set-cookie", "cookie", "content-security-policy", "content-security-policy-report-only", "strict-transport-security"].includes(String(headerName || "").toLowerCase())
+    ? "; "
+    : ", ";
   const content = useBrackets
     ? buildBracketPlate(segments, tokens, synthesis)
-    : buildWrappedPlate(tokens, synthesis);
+    : buildWrappedPlate(tokens, synthesis, sep);
 
   const tree = h(
     "div",
@@ -544,7 +546,7 @@ export async function renderOgPng(rawHeader) {
               color: COLORS.ink,
             },
           },
-          "Cache-Control",
+          canonical,
           h("span", { style: { color: COLORS.inkSubtle } }, ":")
         )
       ),
@@ -572,7 +574,7 @@ export async function renderOgPng(rawHeader) {
               color: COLORS.inkMuted,
             },
           },
-          "cache-control.rviscomi.dev"
+          "headers.rviscomi.dev"
         )
       )
     )
