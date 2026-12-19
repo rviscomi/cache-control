@@ -21,6 +21,7 @@ import {
   buildCookieMatrix,
 } from './lib/set-cookie.mjs';
 import { GENERIC_ROLES, analyzeCompanionHeader } from './lib/companions.mjs';
+import { CSP_ROLES, analyzeCspHeader } from './lib/csp.mjs';
 import { analyzeResponseInterplay } from './lib/interplay.mjs';
 import { redactSetCookieHeader, redactHeaderEntries } from './lib/redact.mjs';
 
@@ -387,6 +388,19 @@ function analyzeEntry(entry) {
       synthesis,
       timeline: null,
       cookieMatrix,
+    };
+  }
+
+  if (lower === 'content-security-policy' || lower === 'content-security-policy-report-only') {
+    const res = analyzeCspHeader(entry.canonicalName, entry.value);
+    return {
+      family: 'csp',
+      roles: CSP_ROLES,
+      segments: res.segments,
+      tokens: res.tokens,
+      synthesis: res.synthesis,
+      timeline: null,
+      cookieMatrix: null,
     };
   }
 
