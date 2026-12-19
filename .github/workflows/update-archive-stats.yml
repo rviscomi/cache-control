@@ -63,41 +63,58 @@ jobs:
 
       - name: Check for new HTTP Archive crawl
         id: check
-        continue-on-error: true
+        env:
+          INPUT_DATE: ${{ inputs.date }}
         run: |
-          ARGS="--check"
-          if [ -n "${{ inputs.date }}" ]; then
-            ARGS="$ARGS --date ${{ inputs.date }}"
+          args=(--check)
+          if [ -n "$INPUT_DATE" ]; then
+            args+=(--date "$INPUT_DATE")
           fi
-          node scripts/update-archive-stats.mjs $ARGS
+          set +e
+          node scripts/update-archive-stats.mjs "${args[@]}"
+          status=$?
+          set -e
+          if [ "$status" -ne 0 ] && [ "$status" -ne 2 ]; then
+            exit "$status"
+          fi
 
       - name: Run BigQuery dry-run cost estimate
         if: steps.check.outputs.update_available == 'true' || github.event_name == 'workflow_dispatch'
+        env:
+          INPUT_DATE: ${{ inputs.date }}
+          INPUT_SOURCE: ${{ inputs.source || 'sample' }}
+          INPUT_MAX_RANK: ${{ inputs.max_rank }}
         run: |
-          ARGS="--dry-run --source ${{ inputs.source || 'sample' }}"
-          if [ -n "${{ inputs.date }}" ]; then
-            ARGS="$ARGS --date ${{ inputs.date }}"
+          args=(--dry-run --source "$INPUT_SOURCE")
+          if [ -n "$INPUT_DATE" ]; then
+            args+=(--date "$INPUT_DATE")
           fi
-          if [ -n "${{ inputs.max_rank }}" ]; then
-            ARGS="$ARGS --max-rank ${{ inputs.max_rank }}"
+          if [ -n "$INPUT_MAX_RANK" ]; then
+            args+=(--max-rank "$INPUT_MAX_RANK")
           fi
-          node scripts/update-archive-stats.mjs $ARGS
+          node scripts/update-archive-stats.mjs "${args[@]}"
 
       - name: Update HTTP Archive stats
         id: update
         if: (steps.check.outputs.update_available == 'true' || github.event_name == 'workflow_dispatch') && inputs.dry_run != true
+        env:
+          INPUT_DATE: ${{ inputs.date }}
+          INPUT_SOURCE: ${{ inputs.source || 'sample' }}
+          INPUT_MAX_RANK: ${{ inputs.max_rank }}
+          BILLING_PROJECT: ${{ vars.GCP_BILLING_PROJECT || 'httparchive' }}
+          MAX_BYTES_BILLED: ${{ vars.BQ_MAX_BYTES_BILLED }}
         run: |
-          ARGS="--source ${{ inputs.source || 'sample' }} --project-id ${{ vars.GCP_BILLING_PROJECT || 'httparchive' }}"
-          if [ -n "${{ inputs.date }}" ]; then
-            ARGS="$ARGS --date ${{ inputs.date }}"
+          args=(--source "$INPUT_SOURCE" --project-id "$BILLING_PROJECT")
+          if [ -n "$INPUT_DATE" ]; then
+            args+=(--date "$INPUT_DATE")
           fi
-          if [ -n "${{ inputs.max_rank }}" ]; then
-            ARGS="$ARGS --max-rank ${{ inputs.max_rank }}"
+          if [ -n "$INPUT_MAX_RANK" ]; then
+            args+=(--max-rank "$INPUT_MAX_RANK")
           fi
-          if [ -n "${{ vars.BQ_MAX_BYTES_BILLED }}" ]; then
-            ARGS="$ARGS --max-bytes-billed ${{ vars.BQ_MAX_BYTES_BILLED }}"
+          if [ -n "$MAX_BYTES_BILLED" ]; then
+            args+=(--max-bytes-billed "$MAX_BYTES_BILLED")
           fi
-          node scripts/update-archive-stats.mjs $ARGS
+          node scripts/update-archive-stats.mjs "${args[@]}"
 
       - name: Run tests
         if: (steps.check.outputs.update_available == 'true' || github.event_name == 'workflow_dispatch') && inputs.dry_run != true

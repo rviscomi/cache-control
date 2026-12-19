@@ -99,4 +99,23 @@ describe('update-archive-stats', () => {
     assert.match(updatedIndexHtml, /appears on 4\.2% of responses/);
     assert.match(updatedIndexHtml, /HTTP Archive<\/a>, Jan 2027\)/);
   });
+
+  it('normalizes and deduplicates order-insensitive bank entries', async () => {
+    const { normalizeBankEntries } = await loadUpdater();
+
+    const entries = normalizeBankEntries([
+      'NO-CACHE, , no-store, ',
+      'no-store, no-cache',
+      '  Public,Max-Age=3600  ',
+      'max-age=3600, public',
+      '   ,   ',
+      'immutable',
+    ]);
+
+    assert.deepEqual(entries, [
+      'no-cache, no-store',
+      'public, max-age=3600',
+      'immutable',
+    ]);
+  });
 });

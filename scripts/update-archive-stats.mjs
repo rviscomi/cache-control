@@ -144,12 +144,31 @@ export function parseDryRunBytes(output) {
   return match ? Number.parseInt(match[1], 10) : null;
 }
 
+export function normalizeBankEntries(entries, limit = 100) {
+  const seen = new Set();
+  const result = [];
+  for (const raw of entries) {
+    const directives = String(raw || '')
+      .split(',')
+      .map((part) => part.trim().toLowerCase())
+      .filter(Boolean);
+    if (directives.length === 0) continue;
+    const normalized = directives.join(', ');
+    const canonicalKey = [...directives].sort().join(', ');
+    if (seen.has(canonicalKey)) continue;
+    seen.add(canonicalKey);
+    result.push(normalized);
+    if (result.length >= limit) break;
+  }
+  return result;
+}
+
 export function transformQueryRow(row, { date, client, source, maxRank = null }) {
   const total = Number(row.total_responses);
   if (!Number.isFinite(total) || total <= 0) {
     throw new Error(`Query row has invalid total_responses: ${row.total_responses}`);
   }
-  const top100 = Array.isArray(row.top_100) ? row.top_100.map((s) => String(s)) : [];
+  const top100 = Array.isArray(row.top_100) ? normalizeBankEntries(row.top_100, 100) : [];
   if (top100.length === 0) {
     throw new Error('Query row has empty top_100 array.');
   }

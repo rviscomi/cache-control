@@ -70,7 +70,8 @@ By default, `scripts/update-archive-stats.mjs` queries `httparchive.sample_data.
 
 To enable the workflow in GitHub:
 1. Configure repository secrets `GCP_WORKLOAD_IDENTITY_PROVIDER` and `GCP_SERVICE_ACCOUNT` for a service account with BigQuery Job User access.
-2. Optionally set repository variables `GCP_BILLING_PROJECT` (defaults to `httparchive`) and `BQ_MAX_BYTES_BILLED` (defaults to `2000000000` for `sample`).
+2. Under **Settings > Actions > General > Workflow permissions**, enable **Allow GitHub Actions to create and approve pull requests**.
+3. Optionally set repository variables `GCP_BILLING_PROJECT` (defaults to `httparchive`) and `BQ_MAX_BYTES_BILLED` (defaults to `2000000000` for `sample`).
 
 ## Project files
 

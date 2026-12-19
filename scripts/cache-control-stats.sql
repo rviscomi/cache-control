@@ -24,7 +24,11 @@ WITH raw_cc AS (
 ),
 parsed AS (
   SELECT
-    LOWER(REGEXP_REPLACE(TRIM(cc), r'\s*,\s*', ', ')) AS display_value,
+    (
+      SELECT STRING_AGG(LOWER(TRIM(tok)), ', ')
+      FROM UNNEST(SPLIT(cc, ',')) AS tok
+      WHERE TRIM(tok) != ''
+    ) AS display_value,
     (
       SELECT STRING_AGG(t, ',' ORDER BY t)
       FROM (
@@ -38,7 +42,7 @@ parsed AS (
       FROM UNNEST(SPLIT(cc, ',')) AS tok
       WHERE TRIM(tok) != ''
     ) AS directive_names,
-    REGEXP_EXTRACT(LOWER(cc), r'(?:^|,)\s*max-age\s*=\s*(\d+)(?:\s*,|$)') AS max_age_val
+    REGEXP_EXTRACT(LOWER(cc), r'(?:^|,)\s*max-age\s*=\s*"?(\d+)"?(?:\s*,|$)') AS max_age_val
   FROM raw_cc
   WHERE cc IS NOT NULL AND TRIM(cc) != ''
 ),
@@ -67,14 +71,23 @@ stats AS (
     COUNTIF(max_age_val = '0') AS max_age_0
   FROM parsed
 ),
+top_bank_counts AS (
+  SELECT
+    display_value,
+    normalized_key,
+    COUNT(*) AS freq
+  FROM parsed
+  WHERE display_value IS NOT NULL
+    AND LENGTH(display_value) <= 120
+    AND REGEXP_CONTAINS(display_value, r'^[a-z0-9_.,=\s"/-]+$')
+  GROUP BY display_value, normalized_key
+),
 top_bank AS (
   SELECT
     display_value,
-    COUNT(*) AS freq
-  FROM parsed
-  WHERE LENGTH(display_value) <= 120
-    AND REGEXP_CONTAINS(display_value, r'^[a-z0-9_.,=\s"/-]+$')
-  GROUP BY display_value
+    freq
+  FROM top_bank_counts
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY normalized_key ORDER BY freq DESC, display_value ASC) = 1
   ORDER BY freq DESC
   LIMIT 100
 )
