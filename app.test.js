@@ -12,6 +12,8 @@ const {
   DIRECTIVE_NAME_RE,
   MAX_DELTA_SECONDS,
   nextDieFace,
+  canonicalHeaderKey,
+  createRandomHeaderPicker,
   parseDeltaSeconds,
   explainDirective,
   parseHeader,
@@ -703,6 +705,80 @@ describe('REAL_WORLD_BANK', () => {
     }
 
     assert.equal(REAL_WORLD_BANK.length, 100);
+  });
+
+  it('exhausts every value in REAL_WORLD_BANK without repeats before starting a new cycle', () => {
+    let seed = 42;
+    const deterministicRandom = () => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    };
+    const nextRandom = createRandomHeaderPicker(REAL_WORLD_BANK, deterministicRandom);
+
+    let current = DEFAULT_HEADER;
+    const firstCycle = new Set();
+    for (let i = 0; i < REAL_WORLD_BANK.length; i++) {
+      const picked = nextRandom(current);
+      assert.ok(!firstCycle.has(picked), `Unexpected repeat "${picked}" on pick ${i + 1}`);
+      firstCycle.add(picked);
+      current = picked;
+    }
+    assert.equal(firstCycle.size, REAL_WORLD_BANK.length);
+
+    // Starting the next cycle excludes the currently displayed last item until all 99 others are shown
+    const boundaryItem = current;
+    const secondCycle = new Set();
+    for (let i = 0; i < REAL_WORLD_BANK.length - 1; i++) {
+      const picked = nextRandom(current);
+      assert.notEqual(picked, boundaryItem, `Boundary item "${boundaryItem}" repeated before all 99 others were shown`);
+      assert.ok(!secondCycle.has(picked), `Unexpected repeat "${picked}" in second cycle`);
+      secondCycle.add(picked);
+      current = picked;
+    }
+    assert.equal(secondCycle.size, REAL_WORLD_BANK.length - 1);
+  });
+
+  it('excludes the currently displayed bank value (including reordered equivalents) until all others are shown', () => {
+    const miniBank = [
+      'public, max-age=31536000, immutable',
+      'no-store',
+      'max-age=86400',
+      'private, max-age=0',
+    ];
+    const nextRandom = createRandomHeaderPicker(miniBank, () => 0.5);
+
+    // Start on an order-insensitive equivalent of miniBank[0]
+    let current = 'IMMUTABLE, max-age=31536000, PUBLIC';
+    const seen = new Set();
+    for (let i = 0; i < miniBank.length - 1; i++) {
+      const picked = nextRandom(current);
+      assert.notEqual(canonicalHeaderKey(picked), canonicalHeaderKey(miniBank[0]));
+      assert.ok(!seen.has(picked));
+      seen.add(picked);
+      current = picked;
+    }
+    assert.equal(seen.size, miniBank.length - 1);
+  });
+
+  it('skips a value shown mid-cycle via preset or manual edit until the rest of the bag is exhausted', () => {
+    const miniBank = ['no-store', 'no-cache', 'max-age=60', 'max-age=3600'];
+    const nextRandom = createRandomHeaderPicker(miniBank, () => 0);
+
+    const first = nextRandom('');
+    // Pretend user manually switched to one of the remaining items in miniBank
+    const remaining = miniBank.filter((item) => item !== first);
+    const manuallyShown = remaining[0];
+
+    const rest = [];
+    let current = manuallyShown;
+    for (let i = 0; i < remaining.length - 1; i++) {
+      const picked = nextRandom(current);
+      assert.notEqual(picked, manuallyShown);
+      assert.notEqual(picked, first);
+      rest.push(picked);
+      current = picked;
+    }
+    assert.equal(new Set(rest).size, remaining.length - 1);
   });
 });
 

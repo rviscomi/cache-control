@@ -1340,6 +1340,41 @@
     return faces[index];
   }
 
+  function canonicalHeaderKey(header) {
+    return String(header || '')
+      .split(',')
+      .map((part) => part.trim().toLowerCase())
+      .filter(Boolean)
+      .sort()
+      .join(', ');
+  }
+
+  function createRandomHeaderPicker(bank = REAL_WORLD_BANK, random = Math.random) {
+    let bag = [];
+
+    function refill(excludeKey) {
+      bag = bank.filter((item) => canonicalHeaderKey(item) !== excludeKey);
+      if (bag.length === 0) {
+        bag = [...bank];
+      }
+      for (let i = bag.length - 1; i > 0; i--) {
+        const j = Math.floor(random() * (i + 1));
+        [bag[i], bag[j]] = [bag[j], bag[i]];
+      }
+    }
+
+    return function nextRandomHeader(current = '') {
+      const currentKey = canonicalHeaderKey(current);
+      if (bag.length > 0 && currentKey) {
+        bag = bag.filter((item) => canonicalHeaderKey(item) !== currentKey);
+      }
+      if (bag.length === 0) {
+        refill(currentKey);
+      }
+      return bag.pop();
+    };
+  }
+
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
       DEFAULT_HEADER,
@@ -1349,6 +1384,8 @@
       DIRECTIVE_NAME_RE,
       MAX_DELTA_SECONDS,
       nextDieFace,
+      canonicalHeaderKey,
+      createRandomHeaderPicker,
       formatDuration,
       formatShortDuration,
       formatSecondsNote,
@@ -2051,26 +2088,8 @@
     diagramShellEl.style.height = `${finalHeight}px`;
   }
 
-  // Random real-world HTTP Archive value button (shuffled bag so clicks never repeat immediately)
-  let randomBag = [];
-  function nextRandomHeader(current) {
-    const normalized = current
-      .split(',')
-      .map((part) => part.trim().toLowerCase())
-      .filter(Boolean)
-      .join(', ');
-    if (randomBag.length === 0) {
-      randomBag = [...REAL_WORLD_BANK];
-      for (let i = randomBag.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [randomBag[i], randomBag[j]] = [randomBag[j], randomBag[i]];
-      }
-    }
-    if (randomBag.length > 1 && randomBag[randomBag.length - 1].toLowerCase() === normalized) {
-      [randomBag[0], randomBag[randomBag.length - 1]] = [randomBag[randomBag.length - 1], randomBag[0]];
-    }
-    return randomBag.pop();
-  }
+  // Random real-world HTTP Archive value button (shuffled bag without replacement)
+  const nextRandomHeader = createRandomHeaderPicker(REAL_WORLD_BANK);
 
   const randomBtnEl = document.getElementById('random-btn');
   const diceIconEl = randomBtnEl.querySelector('.dice-icon');
