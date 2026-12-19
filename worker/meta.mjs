@@ -72,7 +72,7 @@ export function buildMetaForHeader(rawValue, headerName = "cache-control") {
   const encoded = encodeURIComponent(safeValue);
 
   const pathMap = {
-    "cache-control": "/",
+    "cache-control": "/cache-control",
     "set-cookie": "/set-cookie",
     "content-security-policy": "/csp",
     "strict-transport-security": "/hsts",

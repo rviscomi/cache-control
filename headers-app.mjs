@@ -109,9 +109,10 @@ const keyRolesListEl = document.getElementById('key-roles-list');
 const multiBarEl = document.getElementById('multi-bar');
 const groupTabsEl = document.getElementById('group-tabs');
 const interplayBannerEl = document.getElementById('interplay-banner');
+const headerPagerEl = document.getElementById('header-pager');
 const pagerPrevEl = document.getElementById('pager-prev');
 const pagerNextEl = document.getElementById('pager-next');
-const pagerItemsEl = document.getElementById('pager-items');
+const pagerCurrentEl = document.getElementById('pager-current');
 const pagerCountEl = document.getElementById('pager-count');
 
 const headerEditorEl = document.getElementById('header-editor');
@@ -521,7 +522,7 @@ function renderMultiHeaderBar() {
     interplayBannerEl.replaceChildren();
   }
 
-  // Header pager inside active group
+  // Minimal typographic pager inside active group (no second row of tabs)
   const groupEntries = getEntriesInGroup(state.activeGroup);
   let activeIdx = groupEntries.findIndex((e) => e.id === state.activeEntryId);
   if (activeIdx === -1 && groupEntries.length > 0) {
@@ -529,36 +530,29 @@ function renderMultiHeaderBar() {
     state.activeEntryId = groupEntries[0].id;
   }
 
-  const pagerFrag = document.createDocumentFragment();
-  groupEntries.forEach((entry) => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'pager-item';
-    btn.dataset.entryId = entry.id;
-    btn.setAttribute('aria-current', String(entry.id === state.activeEntryId));
-
-    let label = entry.canonicalName;
-    if (entry.name === 'set-cookie' && groupEntries.filter((e) => e.name === 'set-cookie').length > 1) {
-      const parsed = parseSetCookieHeader(entry.value);
+  if (groupEntries.length <= 1) {
+    headerPagerEl.hidden = true;
+  } else {
+    headerPagerEl.hidden = false;
+    const activeEntry = groupEntries[activeIdx];
+    let label = activeEntry.canonicalName;
+    if (activeEntry.name === 'set-cookie' && groupEntries.filter((e) => e.name === 'set-cookie').length > 1) {
+      const parsed = parseSetCookieHeader(activeEntry.value);
       const pair = parsed.tokens.find((t) => t.kind === 'pair');
       if (pair && pair.name) label = `Set-Cookie (${pair.name})`;
     }
-    btn.append(document.createTextNode(label));
-
-    const sev = getEntrySeverity(entry);
+    pagerCurrentEl.replaceChildren(document.createTextNode(label));
+    const sev = getEntrySeverity(activeEntry);
     if (sev) {
       const dot = document.createElement('span');
       dot.className = 'group-dot';
       dot.dataset.severity = sev;
-      btn.append(dot);
+      pagerCurrentEl.append(dot);
     }
-    pagerFrag.append(btn);
-  });
-  pagerItemsEl.replaceChildren(pagerFrag);
-
-  pagerPrevEl.disabled = activeIdx <= 0;
-  pagerNextEl.disabled = activeIdx < 0 || activeIdx >= groupEntries.length - 1;
-  pagerCountEl.textContent = groupEntries.length > 1 ? `${activeIdx + 1} / ${groupEntries.length}` : '';
+    pagerPrevEl.disabled = activeIdx <= 0;
+    pagerNextEl.disabled = activeIdx >= groupEntries.length - 1;
+    pagerCountEl.textContent = `${activeIdx + 1} / ${groupEntries.length}`;
+  }
 }
 
 function renderTokensIntoInput(segments) {
@@ -940,44 +934,61 @@ function setActiveIndex(index) {
   cookieMatrixListEl.querySelectorAll('.cookie-matrix-row').forEach((el) => { el.dataset.active = String(el.dataset.index === idxStr); });
 }
 
-function syncUrl() {
-  clearTimeout(urlSyncTimer);
-  urlSyncTimer = setTimeout(() => {
-    if (state.mode === 'multi') {
-      // Avoid syncing raw multi-header dumps (which may contain live cookies) to the URL bar automatically
-      return;
-    }
-    const entry = getActiveEntry();
-    const url = new URL(window.location.href);
-    url.hash = '';
-    const trimmed = entry.value.trim();
+function buildShareUrl() {
+  const url = new URL(window.location.origin);
+  let redacted = false;
 
-    if (entry.name === 'cache-control') {
-      url.pathname = '/';
-      url.searchParams.delete('h');
-      if (!trimmed || trimmed === CC.DEFAULT_HEADER) url.searchParams.delete('v');
-      else url.searchParams.set('v', trimmed);
-    } else if (HEADER_TO_PATH[entry.name]) {
-      url.pathname = HEADER_TO_PATH[entry.name];
-      url.searchParams.delete('h');
-      if (!trimmed || trimmed === HEADER_DEFAULTS[entry.name]) url.searchParams.delete('v');
-      else url.searchParams.set('v', trimmed);
-    } else {
-      url.pathname = '/';
-      url.searchParams.set('h', entry.name);
-      if (trimmed) url.searchParams.set('v', trimmed);
-      else url.searchParams.delete('v');
-    }
+  if (state.mode === 'multi') {
+    const safe = redactHeaderEntries(state.entries);
+    redacted = safe.redactedCount > 0;
+    const serialized = serializeHttpHeaders(safe.entries, state.statusLine);
+    const groupEntries = getEntriesInGroup(state.activeGroup);
+    const activeIdx = Math.max(0, groupEntries.findIndex((e) => e.id === state.activeEntryId));
+    const hashParams = new URLSearchParams();
+    hashParams.set('g', state.activeGroup);
+    if (activeIdx > 0) hashParams.set('i', String(activeIdx));
+    hashParams.set('b', encodeBase64Url(serialized));
+    url.pathname = '/';
+    url.hash = hashParams.toString();
+    return { url, redacted };
+  }
 
-    // Never auto-sync a Set-Cookie containing a detected secret into the address bar
-    if (entry.name === 'set-cookie' && redactSetCookieHeader(trimmed).redacted) {
-      return;
+  const entry = getActiveEntry();
+  let val = entry.value.trim();
+  if (entry.name === 'set-cookie') {
+    const safe = redactSetCookieHeader(val);
+    val = safe.value;
+    redacted = safe.redacted;
+  }
+
+  if (HEADER_TO_PATH[entry.name]) {
+    url.pathname = HEADER_TO_PATH[entry.name];
+    if (val && val !== HEADER_DEFAULTS[entry.name]) {
+      url.searchParams.set('v', val);
     }
-    history.replaceState(null, '', url.toString());
-  }, 180);
+  } else {
+    url.pathname = '/';
+    url.searchParams.set('h', entry.name);
+    if (val) url.searchParams.set('v', val);
+  }
+
+  return { url, redacted };
 }
 
-function renderActive({ syncUrl: shouldSync = false, preserveSelection = false } = {}) {
+function syncUrl({ immediate = false } = {}) {
+  clearTimeout(urlSyncTimer);
+  const apply = () => {
+    const { url } = buildShareUrl();
+    history.replaceState(null, '', url.toString());
+  };
+  if (immediate) {
+    apply();
+    return;
+  }
+  urlSyncTimer = setTimeout(apply, 120);
+}
+
+function renderActive({ syncUrl: shouldSync = false, immediateUrl = false, preserveSelection = false } = {}) {
   const entry = getActiveEntry();
   const savedSel = preserveSelection && document.activeElement === headerInputEl
     ? getSelectionOffsets(headerInputEl)
@@ -1011,21 +1022,26 @@ function renderActive({ syncUrl: shouldSync = false, preserveSelection = false }
   renderPresetsForFamily(analysis.family, entry.value);
 
   scheduleLayout();
-  if (shouldSync) syncUrl();
+  if (shouldSync) syncUrl({ immediate: immediateUrl });
 }
 
-function loadRawBlock(rawText, { syncUrl: shouldSync = true } = {}) {
+function loadRawBlock(rawText, { syncUrl: shouldSync = true, group = null, index = 0 } = {}) {
   const current = getActiveEntry();
   const parsed = parseRawHttpHeaders(rawText, { defaultHeader: current ? current.name : 'cache-control' });
   state.mode = parsed.mode;
   state.statusLine = parsed.statusLine;
   state.entries = parsed.entries;
-  state.activeGroup = parsed.entries[0].group;
-  state.activeEntryId = parsed.entries[0].id;
-  if (state.mode === 'multi' && (window.location.pathname !== '/' || window.location.search)) {
-    history.replaceState(null, '', '/');
-  }
-  recordHistory(parsed.entries[0].value, { anchor: parsed.entries[0].value.length, focus: parsed.entries[0].value.length });
+
+  const targetGroup = group && parsed.entries.some((e) => e.group === group)
+    ? group
+    : parsed.entries[0].group;
+  const groupEntries = parsed.entries.filter((e) => e.group === targetGroup);
+  const clampedIdx = Math.max(0, Math.min(groupEntries.length - 1, Number(index) || 0));
+  const targetEntry = groupEntries[clampedIdx] || parsed.entries[0];
+
+  state.activeGroup = targetGroup;
+  state.activeEntryId = targetEntry.id;
+  recordHistory(targetEntry.value, { anchor: targetEntry.value.length, focus: targetEntry.value.length });
   renderActive({ syncUrl: shouldSync });
 }
 
@@ -1044,7 +1060,7 @@ function switchToSingleHeader(headerName, valueOverride = null) {
   state.activeGroup = state.entries[0].group;
   state.activeEntryId = state.entries[0].id;
   recordHistory(value, { anchor: value.length, focus: value.length });
-  renderActive({ syncUrl: true });
+  renderActive({ syncUrl: true, immediateUrl: true });
   announce(`Switched to ${canonicalHeaderName(lower)}.`);
 }
 
@@ -1064,7 +1080,7 @@ headerSwitcherEl.addEventListener('click', (e) => {
   if (btn.dataset.switchHeader) {
     switchToSingleHeader(btn.dataset.switchHeader);
   } else if (btn.dataset.switchAction === 'multi-sample') {
-    loadRawBlock(SAMPLE_MULTI_RESPONSE, { syncUrl: false });
+    loadRawBlock(SAMPLE_MULTI_RESPONSE, { syncUrl: true });
     announce('Loaded multi-header HTTP response example.');
   } else if (btn.dataset.switchAction === 'open-raw') {
     openRawDialog();
@@ -1102,7 +1118,7 @@ if (!('closedBy' in HTMLDialogElement.prototype)) {
   });
 }
 
-// Group tabs & header pager
+// Group tabs & minimal pager
 groupTabsEl.addEventListener('click', (e) => {
   const tab = e.target.closest('.group-tab[data-group]');
   if (!tab) return;
@@ -1111,14 +1127,7 @@ groupTabsEl.addEventListener('click', (e) => {
   if (entries.length === 0) return;
   state.activeGroup = groupId;
   state.activeEntryId = entries[0].id;
-  renderActive({ syncUrl: false });
-});
-
-pagerItemsEl.addEventListener('click', (e) => {
-  const btn = e.target.closest('.pager-item[data-entry-id]');
-  if (!btn) return;
-  state.activeEntryId = btn.dataset.entryId;
-  renderActive({ syncUrl: false });
+  renderActive({ syncUrl: true });
 });
 
 function stepPager(delta) {
@@ -1128,7 +1137,7 @@ function stepPager(delta) {
   const nextIdx = idx + delta;
   if (nextIdx >= 0 && nextIdx < groupEntries.length) {
     state.activeEntryId = groupEntries[nextIdx].id;
-    renderActive({ syncUrl: false });
+    renderActive({ syncUrl: true });
   }
 }
 
@@ -1144,7 +1153,7 @@ presetsEl.addEventListener('click', (e) => {
     return;
   }
   if (btn.dataset.switchAction === 'multi-sample') {
-    loadRawBlock(SAMPLE_MULTI_RESPONSE, { syncUrl: false });
+    loadRawBlock(SAMPLE_MULTI_RESPONSE, { syncUrl: true });
     return;
   }
   if (btn.dataset.value !== undefined) {
@@ -1229,7 +1238,7 @@ headerInputEl.addEventListener('paste', (e) => {
   const looksMulti = trimmed.includes('\n') && /^([A-Za-z][A-Za-z0-9-]*\s*:|HTTP\/\d)/im.test(trimmed);
   const namedMatch = !trimmed.includes('\n') && /^([A-Za-z][A-Za-z0-9-]*)\s*:\s*(.*)$/.exec(trimmed);
   if (looksMulti) {
-    loadRawBlock(trimmed, { syncUrl: false });
+    loadRawBlock(trimmed, { syncUrl: true });
     announce(`Parsed ${state.entries.length} HTTP headers from pasted block.`);
     return;
   }
@@ -1331,35 +1340,7 @@ function decodeBase64Url(b64) {
 }
 
 async function copyShareLink(button) {
-  const url = new URL(window.location.origin);
-  let redacted = false;
-
-  if (state.mode === 'multi') {
-    const safe = redactHeaderEntries(state.entries);
-    redacted = safe.redactedCount > 0;
-    const serialized = serializeHttpHeaders(safe.entries, state.statusLine);
-    url.pathname = '/';
-    url.hash = `b=${encodeBase64Url(serialized)}`;
-  } else {
-    const entry = getActiveEntry();
-    let val = entry.value.trim();
-    if (entry.name === 'set-cookie') {
-      const safe = redactSetCookieHeader(val);
-      val = safe.value;
-      redacted = safe.redacted;
-    }
-    if (entry.name === 'cache-control') {
-      url.pathname = '/';
-      if (val && val !== CC.DEFAULT_HEADER) url.searchParams.set('v', val);
-    } else if (HEADER_TO_PATH[entry.name]) {
-      url.pathname = HEADER_TO_PATH[entry.name];
-      if (val && val !== HEADER_DEFAULTS[entry.name]) url.searchParams.set('v', val);
-    } else {
-      url.pathname = '/';
-      url.searchParams.set('h', entry.name);
-      if (val) url.searchParams.set('v', val);
-    }
-  }
+  const { url, redacted } = buildShareUrl();
 
   try {
     await navigator.clipboard.writeText(url.toString());
@@ -1425,15 +1406,21 @@ if (!Object.hasOwn(HTMLElement.prototype, 'popover')) {
 // Bootstrap from URL (hash multi-header block, path route, or ?h=&v= query)
 try {
   const params = new URLSearchParams(window.location.search);
-  const hash = window.location.hash || '';
+  const rawHash = (window.location.hash || '').replace(/^#/, '');
+  const hashParams = new URLSearchParams(rawHash);
+  const hashBlock = hashParams.get('b');
   const pathHeader = PATH_TO_HEADER[window.location.pathname.replace(/\/+$/, '') || '/'];
   const paramHeader = params.get('h');
   const paramValue = params.get('v');
 
-  if (hash.startsWith('#b=')) {
+  if (hashBlock) {
     try {
-      const decoded = decodeBase64Url(hash.slice(3));
-      loadRawBlock(decoded, { syncUrl: false });
+      const decoded = decodeBase64Url(hashBlock);
+      loadRawBlock(decoded, {
+        syncUrl: false,
+        group: hashParams.get('g'),
+        index: Number(hashParams.get('i') || 0),
+      });
     } catch {
       renderActive({ syncUrl: false });
     }

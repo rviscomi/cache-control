@@ -6,7 +6,7 @@
   <meta name="text-scale" content="scale">
   <meta name="color-scheme" content="light dark">
   <title>HTTP Headers explainer · Powered by Capo</title>
-  <script>if (new URLSearchParams(location.search).get('v') || new URLSearchParams(location.search).get('h') || location.pathname !== '/' || location.hash.startsWith('#b=')) document.documentElement.dataset.customLoading = '';</script>
+  <script>if (new URLSearchParams(location.search).get('v') || new URLSearchParams(location.search).get('h') || location.pathname !== '/' || /[&#]b=/.test(location.hash)) document.documentElement.dataset.customLoading = '';</script>
   <link rel="stylesheet" href="styles.css">
   <link rel="preload" href="fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin>
@@ -150,9 +150,9 @@
       <section class="multi-bar" id="multi-bar" aria-label="Multi-header response navigation" hidden>
         <div class="group-tabs" id="group-tabs" role="tablist" aria-label="Header groups"></div>
         <div class="interplay-banner" id="interplay-banner" hidden></div>
-        <nav class="header-pager" id="header-pager" aria-label="Headers in group">
+        <nav class="header-pager" id="header-pager" aria-label="Header navigation within group">
           <button type="button" id="pager-prev" class="pager-arrow" aria-label="Previous header">←</button>
-          <div class="pager-items" id="pager-items"></div>
+          <span class="pager-current" id="pager-current"></span>
           <span class="pager-count" id="pager-count"></span>
           <button type="button" id="pager-next" class="pager-arrow" aria-label="Next header">→</button>
         </nav>

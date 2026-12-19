@@ -1658,53 +1658,26 @@ html[data-custom-loading] .explainer {
   color: var(--role-stale);
 }
 
-/* Header pager inside group */
+/* Minimal typographic pager inside group (single level of tabs) */
 .header-pager {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 0.45rem 0.65rem;
-  width: 100%;
-}
-
-.pager-items {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 0.35rem;
-}
-
-.pager-item {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
-  padding: 0.25rem 0.55rem;
-  border: 1px solid var(--rule);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--ink-muted);
+  justify-content: center;
+  gap: 0.65rem;
+}
+
+.header-pager[hidden] {
+  display: none;
+}
+
+.pager-current {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
   font-family: var(--font-mono);
-  font-size: 0.78rem;
-  cursor: pointer;
-  transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease;
-}
-
-.pager-item:hover {
+  font-size: 0.85rem;
+  font-weight: 500;
   color: var(--ink);
-  border-color: var(--ink-subtle);
-}
-
-.pager-item[aria-current="true"] {
-  color: var(--ink);
-  border-color: var(--ink);
-  background: color-mix(in srgb, var(--ink) 5%, transparent);
-}
-
-.pager-item:focus-visible,
-.pager-arrow:focus-visible {
-  outline: 2px solid var(--ink);
-  outline-offset: 2px;
 }
 
 .pager-arrow {
@@ -1713,29 +1686,35 @@ html[data-custom-loading] .explainer {
   justify-content: center;
   width: 28px;
   height: 28px;
-  border: 1px solid var(--rule);
+  border: 1px solid transparent;
   border-radius: 6px;
   background: transparent;
   color: var(--ink-muted);
   font-family: var(--font-mono);
-  font-size: 0.85rem;
+  font-size: 0.9rem;
   cursor: pointer;
+  transition: color 120ms ease, border-color 120ms ease;
 }
 
 .pager-arrow:hover:not(:disabled) {
   color: var(--ink);
-  border-color: var(--ink-subtle);
+  border-color: var(--rule);
+}
+
+.pager-arrow:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
 }
 
 .pager-arrow:disabled {
-  opacity: 0.35;
+  opacity: 0.28;
   cursor: default;
 }
 
 .pager-count {
   font-family: var(--font-mono);
-  font-size: 0.75rem;
-  color: var(--ink-subtle);
+  font-size: 0.78rem;
+  color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
 

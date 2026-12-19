@@ -17,7 +17,7 @@ describe("worker/meta", () => {
       meta.description,
       "Never stored by any browser, CDN, or proxy; every request fetches fresh from the origin."
     );
-    assert.equal(meta.pageUrl, `${ORIGIN}/?v=no-store`);
+    assert.equal(meta.pageUrl, `${ORIGIN}/cache-control?v=no-store`);
     assert.equal(meta.imageUrl, `${ORIGIN}/og.png?v=no-store`);
     assert.match(meta.imageAlt, /Cache-Control: no-store/);
   });
@@ -28,7 +28,7 @@ describe("worker/meta", () => {
     const meta = buildMetaForHeader(header);
     assert.ok(meta.title.length <= "Cache-Control: ".length + 58);
     assert.ok(meta.title.endsWith("\u2026"));
-    assert.equal(meta.pageUrl, `${ORIGIN}/?v=${encodeURIComponent(header)}`);
+    assert.equal(meta.pageUrl, `${ORIGIN}/cache-control?v=${encodeURIComponent(header)}`);
     assert.equal(meta.imageUrl, `${ORIGIN}/og.png?v=${encodeURIComponent(header)}`);
     assert.ok(meta.description.length <= 180);
     assert.ok(meta.imageAlt.length <= 220);
