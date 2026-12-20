@@ -25,7 +25,7 @@ import { CSP_ROLES, CSP_BANK, analyzeCspHeader } from './lib/csp.mjs';
 import { HSTS_ROLES, HSTS_BANK, analyzeHstsHeader } from './lib/hsts.mjs';
 import { analyzeResponseInterplay } from './lib/interplay.mjs';
 import { redactHeaderEntries } from './lib/redact.mjs';
-import { tokenizeInlineDirectives } from './lib/rich-text.mjs';
+import { tokenizeInlineDirectives, tokenizeInterplayMessage } from './lib/rich-text.mjs';
 
 const CC = window.__CACHE_CONTROL__;
 if (!CC) {
@@ -490,6 +490,7 @@ function analyzeEntry(entry) {
   const res = analyzeCompanionHeader(entry.canonicalName, entry.value);
   return {
     family: 'other',
+    headerName: lower,
     roles: GENERIC_ROLES,
     segments: res.segments,
     tokens: res.tokens,
@@ -653,52 +654,22 @@ function createNoteIcon(severity) {
 
 function renderInterplayMessage(el, message, relatedHeaders = []) {
   el.replaceChildren();
-  const candidates = new Set([
-    ...relatedHeaders,
-    'Cache-Control',
-    'Set-Cookie',
-    'Reporting-Endpoints',
-    'X-Frame-Options',
-    'Content-Security-Policy',
-    'Strict-Transport-Security',
-    'Access-Control-Allow-Origin',
-    'Access-Control-Allow-Credentials',
-    'Vary',
-    'Age',
-    'ETag',
-    'Last-Modified',
-    'Expires',
-    'Pragma',
-    'no-cache',
-    'max-age',
-    'private',
-    'frame-ancestors',
-    'report-to',
-    'same-origin',
-  ]);
-  const escaped = [...candidates]
-    .filter(Boolean)
-    .sort((a, b) => b.length - a.length)
-    .map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  if (escaped.length === 0) {
-    el.textContent = message;
-    return;
-  }
-  const re = new RegExp(`(?<![A-Za-z0-9_-])(${escaped.join('|')})(?![A-Za-z0-9_-])`, 'g');
-  let lastIndex = 0;
-  let match;
-  while ((match = re.exec(message)) !== null) {
-    if (match.index > lastIndex) {
-      el.append(document.createTextNode(message.slice(lastIndex, match.index)));
+  const parts = tokenizeInterplayMessage(message, relatedHeaders);
+  for (const part of parts) {
+    if (part.type === 'text') {
+      el.append(document.createTextNode(part.text));
+    } else if (part.type === 'directive') {
+      const code = document.createElement('code');
+      code.className = 'inline-code';
+      code.dataset.role = part.role;
+      code.textContent = part.text;
+      el.append(code);
+    } else {
+      const code = document.createElement('code');
+      code.className = 'note-code';
+      code.textContent = part.text;
+      el.append(code);
     }
-    const code = document.createElement('code');
-    code.className = 'note-code';
-    code.textContent = match[1];
-    el.append(code);
-    lastIndex = re.lastIndex;
-  }
-  if (lastIndex < message.length) {
-    el.append(document.createTextNode(message.slice(lastIndex)));
   }
 }
 
@@ -843,7 +814,10 @@ function renderPlateBody(plateEl, entry, analysis) {
         const note = document.createElement('p');
         note.className = 'plate-note';
         const noteText = analysis.synthesis.note.trim();
-        renderRichText(note, /^note:/i.test(noteText) ? noteText : `Note: ${noteText}`, analysis.tokens, { family: analysis.family });
+        renderRichText(note, /^note:/i.test(noteText) ? noteText : `Note: ${noteText}`, analysis.tokens, {
+          family: analysis.family,
+          headerName: analysis.headerName,
+        });
         copy.append(note);
       }
 
@@ -922,7 +896,10 @@ function renderPlateBody(plateEl, entry, analysis) {
       const note = document.createElement('p');
       note.className = 'plate-note';
       const noteText = analysis.synthesis.note.trim();
-      renderRichText(note, /^note:/i.test(noteText) ? noteText : `Note: ${noteText}`, analysis.tokens, { family: analysis.family });
+      renderRichText(note, /^note:/i.test(noteText) ? noteText : `Note: ${noteText}`, analysis.tokens, {
+        family: analysis.family,
+        headerName: analysis.headerName,
+      });
       synth.append(note);
     }
     frag.append(synth);
@@ -1466,10 +1443,11 @@ function renderCookieMatrix(rows) {
   cookieMatrixListEl.replaceChildren(buildCookieMatrixFragment(rows));
 }
 
-function renderRichText(el, text, tokens, { family = 'other' } = {}) {
+function renderRichText(el, text, tokens, { family = 'other', headerName = '' } = {}) {
   el.replaceChildren();
   const parts = tokenizeInlineDirectives(text, {
     family,
+    headerName,
     tokens,
     resolveCacheControlRole: CC.getInlineDirectiveRole,
   });
@@ -1486,7 +1464,7 @@ function renderRichText(el, text, tokens, { family = 'other' } = {}) {
   }
 }
 
-function renderSynthesis(synthesis, { family = 'other', tokens = [] } = {}) {
+function renderSynthesis(synthesis, { family = 'other', headerName = '', tokens = [] } = {}) {
   synthesisTextEl.textContent = synthesis.summary || '';
 
   if (synthesis.bestFor) {
@@ -1504,7 +1482,7 @@ function renderSynthesis(synthesis, { family = 'other', tokens = [] } = {}) {
     synthesisNoteEl.hidden = false;
     const noteText = synthesis.note.trim();
     const formatted = /^note:/i.test(noteText) ? noteText : `Note: ${noteText}`;
-    renderRichText(synthesisNoteEl, formatted, tokens, { family });
+    renderRichText(synthesisNoteEl, formatted, tokens, { family, headerName });
     synthesisFactEl.hidden = true;
   } else {
     synthesisNoteEl.hidden = true;
@@ -1513,9 +1491,9 @@ function renderSynthesis(synthesis, { family = 'other', tokens = [] } = {}) {
       synthesisFactEl.hidden = false;
       synthesisFactEl.replaceChildren();
       if (typeof synthesis.fact === 'string') {
-        renderRichText(synthesisFactEl, `Fact: ${synthesis.fact}`, tokens, { family });
+        renderRichText(synthesisFactEl, `Fact: ${synthesis.fact}`, tokens, { family, headerName });
       } else {
-        renderRichText(synthesisFactEl, `Fact: ${synthesis.fact.text || ''}`, tokens, { family });
+        renderRichText(synthesisFactEl, `Fact: ${synthesis.fact.text || ''}`, tokens, { family, headerName });
         if (synthesis.fact.source) {
           const cite = document.createElement('cite');
           cite.className = 'synthesis-fact-source';
@@ -1824,7 +1802,11 @@ function renderActive({
   }
 
   renderAnnotations(analysis.tokens);
-  renderSynthesis(analysis.synthesis, { family: analysis.family, tokens: analysis.tokens });
+  renderSynthesis(analysis.synthesis, {
+    family: analysis.family,
+    headerName: analysis.headerName,
+    tokens: analysis.tokens,
+  });
   renderTimeline(analysis.timeline);
   renderCookieMatrix(analysis.cookieMatrix);
 
