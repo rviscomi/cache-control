@@ -1998,7 +1998,7 @@ headerSwitcherBtnEl?.addEventListener('keydown', (e) => {
   e.preventDefault();
   pointerOpeningSwitcher = false;
   if (headerSwitcherEl.matches(':popover-open')) {
-    const first = headerSwitcherMenuEl?.querySelector('button:not(:disabled)');
+    const first = headerSwitcherMenuEl?.querySelector('a[href], button:not(:disabled)');
     first?.focus();
   } else {
     headerSwitcherBtnEl.click();
@@ -2011,8 +2011,8 @@ headerSwitcherEl.addEventListener('toggle', (e) => {
   if (isOpen) {
     if (!pointerOpeningSwitcher) {
       const targetItem =
-        headerSwitcherMenuEl?.querySelector('button[aria-current="true"]:not(:disabled)') ||
-        headerSwitcherMenuEl?.querySelector('button:not(:disabled)');
+        headerSwitcherMenuEl?.querySelector('[aria-current="true"]:is(a[href], button:not(:disabled))') ||
+        headerSwitcherMenuEl?.querySelector('a[href], button:not(:disabled)');
       targetItem?.focus();
     }
     pointerOpeningSwitcher = false;
@@ -2030,12 +2030,12 @@ headerSwitcherEl.addEventListener('keydown', (e) => {
 // TODO(baseline/focusgroup): Remove manual menu ARIA roles and arrow-key fallback.
 if (!supportsFocusGroup && headerSwitcherMenuEl) {
   headerSwitcherMenuEl.setAttribute('role', 'menu');
-  headerSwitcherMenuEl.querySelectorAll('button:not([role])').forEach((item) => {
+  headerSwitcherMenuEl.querySelectorAll(':is(a[href], button):not([role])').forEach((item) => {
     item.setAttribute('role', 'menuitem');
   });
   headerSwitcherMenuEl.addEventListener('keydown', (event) => {
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-    const items = Array.from(headerSwitcherMenuEl.querySelectorAll('button'))
+    const items = Array.from(headerSwitcherMenuEl.querySelectorAll('a[href], button'))
       .filter((item) => !item.disabled && item.getAttribute('aria-disabled') !== 'true');
     const current = items.indexOf(document.activeElement);
     if (current < 0 || items.length === 0) return;
@@ -2051,16 +2051,20 @@ if (!supportsFocusGroup && headerSwitcherMenuEl) {
 }
 
 headerSwitcherEl.addEventListener('click', (e) => {
-  const btn = e.target.closest('button');
-  if (!btn) return;
+  const item = e.target.closest('a[href], button');
+  if (!item) return;
   if (typeof headerSwitcherEl.hidePopover === 'function') {
     try { headerSwitcherEl.hidePopover(); } catch {}
   }
-  if (btn.dataset.switchHeader) {
-    const targetName = btn.dataset.switchHeader.toLowerCase();
+  if (item.matches('a[href]') && (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) {
+    return;
+  }
+  if (item.dataset.switchHeader) {
+    if (item.matches('a[href]')) e.preventDefault();
+    const targetName = item.dataset.switchHeader.toLowerCase();
     // Preserve pasted multi-header block when selecting a header that already exists in it
     if (state.mode === 'multi') {
-      const existing = state.entries.find((item) => item.name.toLowerCase() === targetName);
+      const existing = state.entries.find((entry) => entry.name.toLowerCase() === targetName);
       if (existing) {
         if (state.activeGroup !== 'all' && state.activeGroup !== existing.group) {
           state.activeGroup = 'all';
@@ -2080,10 +2084,10 @@ headerSwitcherEl.addEventListener('click', (e) => {
       return;
     }
     switchToSingleHeader(targetName);
-  } else if (btn.dataset.switchAction === 'multi-sample') {
+  } else if (item.dataset.switchAction === 'multi-sample') {
     loadRawBlock(SAMPLE_MULTI_RESPONSE, { syncUrl: true, historyMode: 'push' });
     announce('Loaded multi-header HTTP response example.');
-  } else if (btn.dataset.switchAction === 'open-raw') {
+  } else if (item.dataset.switchAction === 'open-raw') {
     openRawDialog();
   }
 });

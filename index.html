@@ -82,30 +82,30 @@
 
     <div id="header-switcher" popover="auto" class="header-switcher">
       <div focusgroup="menu nomemory" class="switcher-menu" aria-labelledby="header-switcher-btn">
-        <button type="button" class="switcher-item" data-switch-header="cache-control">
+        <a href="/cache-control" class="switcher-item" data-switch-header="cache-control">
           <span class="switcher-name">Cache-Control</span>
           <span class="switcher-desc">RFC 9111 caching</span>
-        </button>
-        <button type="button" class="switcher-item" data-switch-header="set-cookie">
+        </a>
+        <a href="/set-cookie" class="switcher-item" data-switch-header="set-cookie">
           <span class="switcher-name">Set-Cookie</span>
           <span class="switcher-desc">RFC 6265bis cookies</span>
-        </button>
-        <button type="button" class="switcher-item" data-switch-header="content-security-policy">
+        </a>
+        <a href="/csp" class="switcher-item" data-switch-header="content-security-policy">
           <span class="switcher-name">Content-Security-Policy</span>
           <span class="switcher-desc">CSP directives</span>
-        </button>
-        <button type="button" class="switcher-item" data-switch-header="strict-transport-security">
+        </a>
+        <a href="/hsts" class="switcher-item" data-switch-header="strict-transport-security">
           <span class="switcher-name">Strict-Transport-Security</span>
           <span class="switcher-desc">HSTS policy</span>
-        </button>
-        <button type="button" class="switcher-item" data-switch-header="permissions-policy">
+        </a>
+        <a href="/?h=permissions-policy" class="switcher-item" data-switch-header="permissions-policy">
           <span class="switcher-name">Permissions-Policy</span>
           <span class="switcher-desc">Feature permissions</span>
-        </button>
-        <button type="button" class="switcher-item" data-switch-header="referrer-policy">
+        </a>
+        <a href="/?h=referrer-policy" class="switcher-item" data-switch-header="referrer-policy">
           <span class="switcher-name">Referrer-Policy</span>
           <span class="switcher-desc">Referer header rules</span>
-        </button>
+        </a>
         <hr class="key-rule" aria-hidden="true">
         <button type="button" class="switcher-item" data-switch-action="multi-sample">
           <span class="switcher-name">Multi-header response</span>
