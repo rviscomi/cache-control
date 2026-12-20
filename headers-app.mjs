@@ -1144,7 +1144,7 @@ function renderResponseSheet() {
     pageEl.dataset.mode = 'single';
     responseSheetEl.hidden = true;
     explainerEl.hidden = false;
-    rawBtnLabelEl.textContent = 'Paste block';
+    rawBtnLabelEl.textContent = 'Paste headers';
     return;
   }
 
@@ -2086,8 +2086,37 @@ headerSwitcherEl.addEventListener('click', (e) => {
   }
 });
 
-// Top-bar Paste block / Edit raw button
+// Top-bar Paste headers / Edit raw button
 rawBtnEl.addEventListener('click', openRawDialog);
+
+// Top-bar toolbar keyboard fallback (MWG toolbar + focusgroup)
+// TODO(baseline/focusgroup): Remove manual toolbar roving-tabindex fallback.
+const topbarToolbarEl = document.querySelector('.topbar-actions[focusgroup~="toolbar"]');
+if (!supportsFocusGroup && topbarToolbarEl) {
+  const toolbarItems = Array.from(topbarToolbarEl.querySelectorAll('button'))
+    .filter((btn) => !btn.disabled);
+  if (toolbarItems.length > 0) {
+    toolbarItems.forEach((btn, i) => { btn.tabIndex = i === 0 ? 0 : -1; });
+    topbarToolbarEl.addEventListener('focusin', ({ target }) => {
+      if (toolbarItems.includes(target)) {
+        toolbarItems.forEach((btn) => { btn.tabIndex = btn === target ? 0 : -1; });
+      }
+    });
+    topbarToolbarEl.addEventListener('keydown', (event) => {
+      const current = toolbarItems.indexOf(document.activeElement);
+      if (current < 0) return;
+      const rtl = getComputedStyle(topbarToolbarEl).direction === 'rtl';
+      let next = -1;
+      if (event.key === 'ArrowRight') next = (current + (rtl ? -1 : 1) + toolbarItems.length) % toolbarItems.length;
+      else if (event.key === 'ArrowLeft') next = (current + (rtl ? 1 : -1) + toolbarItems.length) % toolbarItems.length;
+      else if (event.key === 'Home') next = 0;
+      else if (event.key === 'End') next = toolbarItems.length - 1;
+      if (next < 0) return;
+      event.preventDefault();
+      toolbarItems[next].focus({ preventScroll: true });
+    });
+  }
+}
 
 // Raw dialog wiring (MWG dialog, light-dismiss-a-dialog, animate-to-from-top-layer)
 rawDialogCloseEl.addEventListener('click', () => closeTopLayer(rawDialogEl));
