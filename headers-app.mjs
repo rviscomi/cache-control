@@ -861,6 +861,8 @@ function renderPlateBody(plateEl, entry, analysis) {
           family: analysis.family,
           headerName: analysis.headerName,
         });
+        const noteCite = createCitationEl(analysis.synthesis.noteSource);
+        if (noteCite) note.append(noteCite);
         copy.append(note);
         describedBy.push(noteId);
       }
@@ -954,6 +956,8 @@ function renderPlateBody(plateEl, entry, analysis) {
         family: analysis.family,
         headerName: analysis.headerName,
       });
+      const noteCite = createCitationEl(analysis.synthesis.noteSource);
+      if (noteCite) note.append(noteCite);
       synth.append(note);
       describedBy.push(noteId);
     }
@@ -1118,6 +1122,8 @@ function renderGroupNotesInto(groupEl, findings) {
     renderInterplayMessage(msgSpan, f.message, f.headers);
 
     textWrap.append(label, document.createTextNode(' '), msgSpan);
+    const noteCite = createCitationEl(f.source);
+    if (noteCite) textWrap.append(noteCite);
     li.append(icon, textWrap);
     frag.append(li);
   }
@@ -1503,6 +1509,18 @@ function renderCookieMatrix(rows) {
   cookieMatrixListEl.replaceChildren(buildCookieMatrixFragment(rows));
 }
 
+function createCitationEl(source) {
+  if (!source || !source.url || !source.label) return null;
+  const cite = document.createElement('cite');
+  cite.className = 'synthesis-fact-source';
+  const link = document.createElement('a');
+  link.href = source.url;
+  link.rel = 'noopener';
+  link.textContent = source.label;
+  cite.append(document.createTextNode(' ('), link, document.createTextNode(')'));
+  return cite;
+}
+
 function renderRichText(el, text, tokens, { family = 'other', headerName = '' } = {}) {
   el.replaceChildren();
   const parts = tokenizeInlineDirectives(text, {
@@ -1526,6 +1544,7 @@ function renderRichText(el, text, tokens, { family = 'other', headerName = '' } 
 
 function renderSynthesis(synthesis, { family = 'other', headerName = '', tokens = [] } = {}) {
   synthesisTextEl.textContent = synthesis.summary || '';
+  const citedLabels = new Set();
 
   if (synthesis.bestFor) {
     synthesisUseEl.hidden = false;
@@ -1533,6 +1552,11 @@ function renderSynthesis(synthesis, { family = 'other', headerName = '', tokens 
     synthesisUseEl.textContent = /^best for\b/i.test(text)
       ? text
       : `Best for ${text.charAt(0).toLowerCase()}${text.slice(1)}`;
+    const useCite = createCitationEl(synthesis.bestForSource);
+    if (useCite) {
+      synthesisUseEl.append(useCite);
+      citedLabels.add(synthesis.bestForSource.label);
+    }
   } else {
     synthesisUseEl.hidden = true;
     synthesisUseEl.textContent = '';
@@ -1543,6 +1567,10 @@ function renderSynthesis(synthesis, { family = 'other', headerName = '', tokens 
     const noteText = synthesis.note.trim();
     const formatted = /^note:/i.test(noteText) ? noteText : `Note: ${noteText}`;
     renderRichText(synthesisNoteEl, formatted, tokens, { family, headerName });
+    if (synthesis.noteSource && !citedLabels.has(synthesis.noteSource.label)) {
+      const noteCite = createCitationEl(synthesis.noteSource);
+      if (noteCite) synthesisNoteEl.append(noteCite);
+    }
     synthesisFactEl.hidden = true;
   } else {
     synthesisNoteEl.hidden = true;
