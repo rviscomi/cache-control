@@ -82,9 +82,10 @@ async function handleOgImage(request, env, ctx, url) {
     return new Response(staticRes.body, { status: staticRes.status, headers });
   }
 
+  const defaultVal = Object.hasOwn(HEADER_DEFAULTS, headerName) ? HEADER_DEFAULTS[headerName] : "";
   const effectiveVal = redactHeaderValue(
     headerName,
-    rawValue || HEADER_DEFAULTS[headerName] || ""
+    rawValue || defaultVal
   ).value;
   const cache = caches.default;
   const cacheKey = new Request(
@@ -124,7 +125,7 @@ export default {
         return await handleOgImage(request, env, ctx, url);
       }
 
-      const pathHeader = PATH_TO_HEADER[normPath];
+      const pathHeader = Object.hasOwn(PATH_TO_HEADER, normPath) ? PATH_TO_HEADER[normPath] : undefined;
       if (pathHeader && url.pathname !== normPath) {
         const redirectUrl = new URL(url.toString());
         redirectUrl.pathname = normPath;
@@ -150,7 +151,10 @@ export default {
           return new Response(assetRes.body, { status: assetRes.status, headers });
         }
 
-        const effectiveVal = rawValue || HEADER_DEFAULTS[headerName] || DEFAULT_HEADER;
+        const defaultVal = Object.hasOwn(HEADER_DEFAULTS, headerName)
+          ? HEADER_DEFAULTS[headerName]
+          : (headerName === "cache-control" ? DEFAULT_HEADER : "");
+        const effectiveVal = rawValue || defaultVal;
         const meta = buildMetaForHeader(effectiveVal, headerName);
         const rewritten = rewriteHtmlMeta(assetRes, meta);
         const headers = addSecurityHeaders(new Headers(rewritten.headers));

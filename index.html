@@ -33,7 +33,7 @@
   <div class="page">
     <header class="topbar">
       <h1 class="brand">
-        <button type="button" id="header-switcher-btn" class="brand-switcher-btn" popovertarget="header-switcher" aria-haspopup="menu" aria-expanded="false">
+        <button type="button" id="header-switcher-btn" class="brand-switcher-btn" popovertarget="header-switcher" aria-expanded="false">
           <span class="brand-label"><span id="brand-name">Cache-Control</span><span class="brand-colon" aria-hidden="true">:</span></span><span class="visually-hidden">, switch HTTP header</span>
           <svg class="btn-icon brand-switcher-caret" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M4.5 6.25 8 9.75l3.5-3.5"/>
@@ -81,7 +81,7 @@
     </header>
 
     <div id="header-switcher" popover="auto" class="header-switcher">
-      <div focusgroup="menu nomemory" class="switcher-menu" aria-labelledby="header-switcher-btn">
+      <nav class="switcher-menu" aria-label="Switch HTTP header">
         <a href="/cache-control" class="switcher-item" data-switch-header="cache-control">
           <span class="switcher-name">Cache-Control</span>
           <span class="switcher-desc">RFC 9111 caching</span>
@@ -111,7 +111,7 @@
           <span class="switcher-name">Multi-header response</span>
           <span class="switcher-desc">Caching + Cookies + CORS</span>
         </button>
-      </div>
+      </nav>
     </div>
 
     <div id="color-key" popover="auto" class="color-key">
@@ -142,11 +142,11 @@
       <dl class="key-list key-diagnostics">
         <div class="key-row">
           <dt><span class="key-wave-warn" aria-hidden="true">abc</span>Warning</dt>
-          <dd>Superseded or redundant</dd>
+          <dd>Amber dashed underline; superseded or redundant</dd>
         </div>
         <div class="key-row">
           <dt><span class="key-wave" aria-hidden="true">abc</span>Error</dt>
-          <dd>Invalid or unknown directive</dd>
+          <dd>Vermilion wavy underline; invalid or unknown directive</dd>
         </div>
       </dl>
     </div>
@@ -217,7 +217,7 @@
           <p class="synthesis-text" id="synthesis-text">Cached by browsers and CDNs for 1 hour, then served stale for up to 1 day while revalidating.</p>
           <p class="synthesis-use" id="synthesis-use">Best for CDN-cached HTML, feeds, or unhashed media where briefly serving stale content is acceptable.</p>
           <p class="synthesis-note" id="synthesis-note" hidden></p>
-          <p class="synthesis-fact" id="synthesis-fact">Fact: <code class="inline-code" data-role="stale">stale-while-revalidate</code> appears on 3.0% of responses across the web.<cite class="synthesis-fact-source"> (<a href="https://httparchive.org" rel="noopener">HTTP Archive</a>, Dec 2026)</cite></p>
+          <p class="synthesis-fact" id="synthesis-fact">Fact: <code class="inline-code" data-role="stale">stale-while-revalidate</code> appears on 3.0% of mobile root-page responses with Cache-Control.<cite class="synthesis-fact-source"> (<a href="https://httparchive.org" rel="noopener">HTTP Archive</a>, Dec 2026)</cite></p>
         </div>
 
         <figure class="timeline" id="timeline">
@@ -296,7 +296,7 @@
         aria-describedby="raw-dialog-hint"
         placeholder="HTTP/2 200&#10;cache-control: public, max-age=3600&#10;age: 3500&#10;set-cookie: __Host-sid=a1b2c3d4; Path=/; Secure; HttpOnly; SameSite=Lax"
       ></textarea>
-      <p id="raw-dialog-error" class="raw-dialog-error" hidden></p>
+      <p id="raw-dialog-error" class="raw-dialog-error" role="alert" hidden></p>
       <div class="raw-dialog-actions">
         <button type="button" id="raw-dialog-sample" class="preset-btn">Load example</button>
         <div class="raw-dialog-right">

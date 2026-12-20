@@ -5,7 +5,7 @@ import jbMono500 from "@fontsource/jetbrains-mono/files/jetbrains-mono-latin-500
 import hanken400 from "@fontsource/hanken-grotesk/files/hanken-grotesk-latin-400-normal.woff";
 import hanken500 from "@fontsource/hanken-grotesk/files/hanken-grotesk-latin-500-normal.woff";
 import hanken600 from "@fontsource/hanken-grotesk/files/hanken-grotesk-latin-600-normal.woff";
-import { analyzeForMeta } from "./meta.mjs";
+import { analyzeForMeta, resolveHeaderName } from "./meta.mjs";
 import app from "../app.js";
 
 const { buildTimelineTracks } = app;
@@ -78,6 +78,18 @@ function buildDisplayText(segments) {
   return segments.map((s) => s.text).join("");
 }
 
+const BRACKET_COL_GAP = 24;
+const BRACKET_MIN_COL_WIDTH = 200;
+const BRACKET_DOT_CLEARANCE = 10;
+
+function estimateBracketColumnHeight(token, width) {
+  const titleText = truncateText(token.title || "", 34);
+  const bodyText = truncateText(token.body || token.detail || "", 74);
+  const titleLines = Math.max(1, Math.ceil((titleText.length * 10.8) / Math.max(width, 1)));
+  const bodyLines = bodyText ? Math.max(1, Math.ceil((bodyText.length * 8.2) / Math.max(width, 1))) : 0;
+  return Math.ceil(titleLines * 27 + (bodyLines ? 5 + bodyLines * 23 : 0));
+}
+
 function buildBracketPlate(segments, tokens, synthesis) {
   const fullText = buildDisplayText(segments);
   const totalChars = fullText.length;
@@ -99,6 +111,14 @@ function buildBracketPlate(segments, tokens, synthesis) {
       });
     }
     cursor += seg.text.length;
+  }
+
+  const baseColWidth = tokens.length === 1 ? 520 : tokens.length === 2 ? 360 : 280;
+  const maxTotalWidth = STAGE_WIDTH - BRACKET_COL_GAP * Math.max(0, tokens.length - 1);
+  const maxAllowedColWidth = Math.floor(maxTotalWidth / Math.max(1, tokens.length));
+  const colWidth = Math.min(baseColWidth, maxAllowedColWidth);
+  if (colWidth < BRACKET_MIN_COL_WIDTH) {
+    return null;
   }
 
   const yTop = 0;
@@ -131,7 +151,7 @@ function buildBracketPlate(segments, tokens, synthesis) {
       })
     );
 
-    const width = tokens.length === 1 ? 520 : tokens.length === 2 ? 360 : 280;
+    const width = colWidth;
     const idealLeft = tokens.length === 1
       ? midX - width / 2
       : i === 0
@@ -140,24 +160,71 @@ function buildBracketPlate(segments, tokens, synthesis) {
 
     return {
       token,
+      midX,
       yDot,
       width,
       left: Math.max(0, Math.min(STAGE_WIDTH - width, idealLeft)),
+      estHeight: estimateBracketColumnHeight(token, width),
       centered: tokens.length === 1,
     };
   });
 
-  // Prevent horizontal collisions between adjacent columns
+  // Forward pass: push overlapping columns rightward
   for (let i = 1; i < rawCols.length; i++) {
     const prev = rawCols[i - 1];
     const curr = rawCols[i];
-    const minLeft = prev.left + prev.width + 20;
+    const minLeft = prev.left + prev.width + BRACKET_COL_GAP;
     if (curr.left < minLeft) {
-      curr.left = Math.min(STAGE_WIDTH - curr.width, minLeft);
+      curr.left = minLeft;
     }
   }
 
-  const stageHeight = dotYs[dotYs.length - 1] + 102;
+  // Backward pass: clamp from right edge and push left to resolve overlaps
+  if (rawCols.length > 0) {
+    const last = rawCols[rawCols.length - 1];
+    if (last.left + last.width > STAGE_WIDTH) {
+      last.left = STAGE_WIDTH - last.width;
+    }
+    for (let i = rawCols.length - 2; i >= 0; i--) {
+      const curr = rawCols[i];
+      const next = rawCols[i + 1];
+      const maxLeft = next.left - curr.width - BRACKET_COL_GAP;
+      if (curr.left > maxLeft) {
+        curr.left = maxLeft;
+      }
+    }
+  }
+
+  // Verify bounds, non-overlap, and zero stem/dot intrusions into adjacent columns
+  for (let i = 0; i < rawCols.length; i++) {
+    const col = rawCols[i];
+    if (col.left < 0 || col.left + col.width > STAGE_WIDTH) {
+      return null;
+    }
+    if (i > 0) {
+      const prev = rawCols[i - 1];
+      if (col.left < prev.left + prev.width + 12) {
+        return null;
+      }
+    }
+    for (let j = 0; j < rawCols.length; j++) {
+      if (i === j) continue;
+      const otherDotX = rawCols[j].midX;
+      if (otherDotX >= col.left - BRACKET_DOT_CLEARANCE && otherDotX <= col.left + col.width + BRACKET_DOT_CLEARANCE) {
+        return null;
+      }
+    }
+  }
+
+  const maxColBottom = rawCols.reduce(
+    (max, col) => Math.max(max, col.yDot + 14 + col.estHeight + 8),
+    dotYs[dotYs.length - 1] + 102
+  );
+  // Fall back to wrapped layout if estimated column heights would overflow the 630px card
+  if (maxColBottom > 290) {
+    return null;
+  }
+  const stageHeight = maxColBottom;
 
   return h(
     "div",
@@ -301,70 +368,134 @@ function buildBracketPlate(segments, tokens, synthesis) {
   );
 }
 
-function buildTimelineBar(tokens) {
-  const tracks = buildTimelineTracks(tokens);
+function formatSegmentLabel(label, segPx, fontSize) {
+  if (!label || segPx < 48) return "";
+  const maxChars = Math.max(6, Math.floor((segPx - 4) / (fontSize * 0.56)));
+  return truncateText(label, maxChars);
+}
+
+function buildTimelineBar(tokens, options = {}) {
+  const tracks = buildTimelineTracks(tokens, options);
   if (!tracks || tracks.length === 0) return null;
-  const track = tracks[0];
-  const barWidth = 680;
+  const isDual = tracks.length > 1;
+  const showScopeLabels = isDual || options.scope === "cdn";
+  const barWidth = 860;
+  const labelFontSize = isDual ? 12.5 : 13.5;
   const kindColors = {
     fresh: COLORS.freshness,
     stale: COLORS.stale,
     error: COLORS.stale,
     revalidate: COLORS.revalidate,
+    bypass: COLORS.inkSubtle,
   };
 
-  return h(
-    "div",
-    {
-      style: {
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        marginTop: 26,
-        width: barWidth,
-      },
-    },
-    h(
+  return {
+    isDual,
+    element: h(
       "div",
       {
         style: {
           display: "flex",
+          flexDirection: "column",
+          alignItems: "stretch",
+          marginTop: isDual ? 18 : 24,
           width: barWidth,
-          height: 4,
-          gap: 3,
+          gap: isDual ? 12 : 0,
         },
       },
-      ...track.segments.map((seg) =>
-        h("div", {
-          style: {
-            width: `${seg.widthPct}%`,
-            height: 4,
-            background: kindColors[seg.kind] || COLORS.inkMuted,
-            borderRadius: 2,
+      ...tracks.map((track) => {
+        const segGap = 3;
+        const usableWidth = Math.max(1, barWidth - segGap * Math.max(0, track.segments.length - 1));
+        return h(
+          "div",
+          {
+            style: {
+              display: "flex",
+              flexDirection: "column",
+              width: barWidth,
+            },
           },
-        })
-      )
+          showScopeLabels && track.scope
+            ? h(
+                "div",
+                {
+                  style: {
+                    fontFamily: "Hanken Grotesk",
+                    fontWeight: 500,
+                    fontSize: 12,
+                    lineHeight: 1.2,
+                    letterSpacing: "0.02em",
+                    color: COLORS.inkSubtle,
+                    marginBottom: 4,
+                  },
+                },
+                track.scope
+              )
+            : null,
+          h(
+            "div",
+            {
+              style: {
+                display: "flex",
+                width: barWidth,
+                height: 4,
+                gap: segGap,
+              },
+            },
+            ...track.segments.map((seg) =>
+              h("div", {
+                style: {
+                  flexGrow: Math.max(1, seg.widthPct || 0),
+                  flexShrink: 1,
+                  flexBasis: 0,
+                  height: 4,
+                  background: kindColors[seg.kind] || COLORS.inkMuted,
+                  borderRadius: 2,
+                },
+              })
+            )
+          ),
+          h(
+            "div",
+            {
+              style: {
+                display: "flex",
+                width: barWidth,
+                gap: segGap,
+                marginTop: isDual ? 5 : 8,
+                fontFamily: "Hanken Grotesk",
+                fontWeight: 400,
+                fontSize: labelFontSize,
+                lineHeight: 1.25,
+                color: COLORS.inkMuted,
+              },
+            },
+            ...track.segments.map((seg) => {
+              const segPx = usableWidth * ((seg.widthPct || 0) / 100);
+              const text = formatSegmentLabel(seg.label, segPx, labelFontSize);
+              return h(
+                "div",
+                {
+                  style: {
+                    flexGrow: Math.max(1, seg.widthPct || 0),
+                    flexShrink: 1,
+                    flexBasis: 0,
+                    minWidth: 0,
+                    overflow: "hidden",
+                    whiteSpace: "nowrap",
+                  },
+                },
+                text
+              );
+            })
+          )
+        );
+      })
     ),
-    h(
-      "div",
-      {
-        style: {
-          display: "flex",
-          justifyContent: "space-between",
-          width: barWidth,
-          marginTop: 10,
-          fontFamily: "Hanken Grotesk",
-          fontWeight: 400,
-          fontSize: 14,
-          color: COLORS.inkMuted,
-        },
-      },
-      ...track.segments.map((seg) => h("span", null, seg.label))
-    )
-  );
+  };
 }
 
-function buildWrappedPlate(tokens, synthesis, sep = ", ") {
+function buildWrappedPlate(tokens, synthesis, sep = ", ", timelineOptions = null) {
   const shown = [];
   let charBudget = 0;
   for (const tok of tokens) {
@@ -377,6 +508,11 @@ function buildWrappedPlate(tokens, synthesis, sep = ", ") {
 
   const syntaxFontSize = charBudget <= 90 ? 31 : charBudget <= 135 ? 27 : 23;
   const summaryFontSize = synthesis.summary.length <= 105 ? 27 : 23;
+
+  const timeline = !synthesis.note && timelineOptions
+    ? buildTimelineBar(tokens, timelineOptions)
+    : null;
+  const isDualTimeline = Boolean(timeline?.isDual);
 
   const secondary = synthesis.note
     ? h(
@@ -395,7 +531,7 @@ function buildWrappedPlate(tokens, synthesis, sep = ", ") {
         },
         truncateNote(synthesis.note, 130)
       )
-    : buildTimelineBar(tokens);
+    : timeline?.element || null;
 
   return h(
     "div",
@@ -407,8 +543,8 @@ function buildWrappedPlate(tokens, synthesis, sep = ", ") {
         justifyContent: "center",
         width: "100%",
         flexGrow: 1,
-        paddingTop: 12,
-        paddingBottom: 12,
+        paddingTop: isDualTimeline ? 6 : 12,
+        paddingBottom: isDualTimeline ? 6 : 12,
       },
     },
     // Wrapped color-coded header tokens
@@ -471,7 +607,15 @@ function buildWrappedPlate(tokens, synthesis, sep = ", ") {
         : null
     ),
     // Hairline
-    h("div", { style: { width: 52, height: 1, background: COLORS.rule, marginTop: 34, marginBottom: 26 } }),
+    h("div", {
+      style: {
+        width: 52,
+        height: 1,
+        background: COLORS.rule,
+        marginTop: isDualTimeline ? 28 : 34,
+        marginBottom: isDualTimeline ? 20 : 26,
+      },
+    }),
     // Hero plain-English synthesis
     h(
       "div",
@@ -494,17 +638,26 @@ function buildWrappedPlate(tokens, synthesis, sep = ", ") {
 }
 
 export async function renderOgPng(rawHeader, headerName = "cache-control") {
-  const { canonical, segments, tokens, synthesis } = analyzeForMeta(rawHeader, headerName);
+  const lower = resolveHeaderName(headerName);
+  const { canonical, segments, tokens, synthesis } = analyzeForMeta(rawHeader, lower);
+
+  const isCacheControlLike =
+    lower === "cache-control" ||
+    lower === "cdn-cache-control" ||
+    lower === "cloudflare-cdn-cache-control" ||
+    lower === "surrogate-control";
+  const timelineOptions = isCacheControlLike
+    ? { scope: lower === "cache-control" ? "all" : "cdn", headerName: lower }
+    : null;
 
   const fullText = buildDisplayText(segments);
   const useBrackets = tokens.length >= 1 && tokens.length <= 3 && fullText.length <= 52;
 
-  const sep = ["set-cookie", "cookie", "content-security-policy", "content-security-policy-report-only", "strict-transport-security"].includes(String(headerName || "").toLowerCase())
+  const sep = ["set-cookie", "cookie", "content-security-policy", "content-security-policy-report-only", "strict-transport-security"].includes(lower)
     ? "; "
     : ", ";
-  const content = useBrackets
-    ? buildBracketPlate(segments, tokens, synthesis)
-    : buildWrappedPlate(tokens, synthesis, sep);
+  const bracketPlate = useBrackets ? buildBracketPlate(segments, tokens, synthesis) : null;
+  const content = bracketPlate || buildWrappedPlate(tokens, synthesis, sep, timelineOptions);
 
   const tree = h(
     "div",

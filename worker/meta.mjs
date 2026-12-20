@@ -33,12 +33,14 @@ export const HEADER_DEFAULTS = Object.freeze({
   "cookie": DEFAULT_SET_COOKIE,
   "content-security-policy": "default-src 'self'; script-src 'self' 'report-sample'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'",
   "strict-transport-security": "max-age=63072000; includeSubDomains; preload",
+  "permissions-policy": "camera=(), microphone=(), geolocation=(self)",
+  "referrer-policy": "strict-origin-when-cross-origin",
 });
 
 export function resolveHeaderName(rawHeaderName) {
   const lower = clampInput(rawHeaderName).toLowerCase();
   if (!lower) return "cache-control";
-  return HEADER_ALIASES[lower] || lower;
+  return Object.hasOwn(HEADER_ALIASES, lower) ? HEADER_ALIASES[lower] : lower;
 }
 
 export function clampInput(raw) {
@@ -56,10 +58,19 @@ export function analyzeForMeta(rawValue, headerName = "cache-control") {
   const canonical = canonicalHeaderName(lower);
   const safeValue = redactHeaderValue(lower, rawValue).value;
 
-  if (lower === "cache-control" || lower === "cdn-cache-control" || lower === "cloudflare-cdn-cache-control") {
-    const { segments, tokens } = parseHeader(safeValue);
-    markDiagnostics(tokens);
-    const synthesis = synthesize(tokens);
+  if (
+    lower === "cache-control" ||
+    lower === "cdn-cache-control" ||
+    lower === "cloudflare-cdn-cache-control" ||
+    lower === "surrogate-control"
+  ) {
+    const ccOptions = {
+      scope: lower === "cache-control" ? "all" : "cdn",
+      headerName: lower,
+    };
+    const { segments, tokens } = parseHeader(safeValue, ccOptions);
+    markDiagnostics(tokens, ccOptions);
+    const synthesis = synthesize(tokens, ccOptions);
     return { canonical, safeValue, segments, tokens, synthesis };
   }
 
@@ -89,7 +100,7 @@ export function buildMetaForHeader(rawValue, headerName = "cache-control") {
     "content-security-policy": "/csp",
     "strict-transport-security": "/hsts",
   };
-  const routePath = pathMap[lower] || "/";
+  const routePath = Object.hasOwn(pathMap, lower) ? pathMap[lower] : "/";
   const hParam = lower === "cache-control" ? "" : `h=${encodeURIComponent(lower)}&`;
 
   const pageUrl = routePath === "/" && lower !== "cache-control"

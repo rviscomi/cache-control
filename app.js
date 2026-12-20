@@ -327,10 +327,30 @@
     return best;
   }
 
+  function normalizeCcOptions(options = {}) {
+    const headerName = String(options && options.headerName ? options.headerName : 'cache-control').trim().toLowerCase();
+    const isCdnHeader = headerName === 'cdn-cache-control'
+      || headerName === 'cloudflare-cdn-cache-control'
+      || headerName === 'surrogate-control';
+    const scope = (options && options.scope === 'cdn') || (!(options && options.scope === 'all') && isCdnHeader)
+      ? 'cdn'
+      : 'all';
+    return { scope, headerName };
+  }
+
+  function displayHeaderName(headerName) {
+    if (headerName === 'cdn-cache-control') return 'CDN-Cache-Control';
+    if (headerName === 'cloudflare-cdn-cache-control') return 'Cloudflare-CDN-Cache-Control';
+    if (headerName === 'surrogate-control') return 'Surrogate-Control';
+    return 'Cache-Control';
+  }
+
   /**
    * Explain a single parsed directive token.
    */
-  function explainDirective(name, rawValue) {
+  function explainDirective(name, rawValue, options = {}) {
+    const { scope, headerName } = normalizeCcOptions(options);
+    const isCdnScope = scope === 'cdn';
     const key = name.toLowerCase();
     const secs = parseDeltaSeconds(rawValue);
     const hasValidSecs = typeof secs === 'number' && !Number.isNaN(secs);
@@ -344,8 +364,43 @@
     });
 
     switch (key) {
+      case 'content':
+        if (headerName === 'surrogate-control') {
+          if (!hasValueArg || !rawValue.trim()) {
+            return {
+              role: 'unknown',
+              diagnostic: 'error',
+              title: 'Invalid content',
+              body: 'content requires one or more surrogate capability tokens (for example, content="ESI/1.0").',
+            };
+          }
+          return {
+            role: 'scope',
+            title: 'Surrogate capability requirement',
+            body: `Declares surrogate processing capabilities (${rawValue}) required before serving the response.`,
+          };
+        }
+        {
+          const suggestion = findClosestDirective(key);
+          return {
+            role: 'unknown',
+            diagnostic: 'error',
+            title: suggestion ? 'Unknown directive' : 'Custom or unknown directive',
+            body: suggestion
+              ? `Did you mean ${suggestion}? Unknown directives are ignored by standard caches.`
+              : 'Ignored by standard HTTP caches unless supported as a custom extension.',
+          };
+        }
+
       case 'public':
         if (hasValueArg) return unexpectedValue(key);
+        if (isCdnScope) {
+          return {
+            role: 'scope',
+            title: 'Shared CDN may store',
+            body: 'CDNs and targeted shared caches can store this response; browsers ignore this header.',
+          };
+        }
         return {
           role: 'scope',
           title: 'Any cache may store',
@@ -363,10 +418,24 @@
             };
           }
           const isPlural = rawValue.includes(',');
+          if (isCdnScope) {
+            return {
+              role: 'scope',
+              title: isPlural ? 'Fields excluded from CDN' : 'Field excluded from CDN',
+              body: `Response may be cached by CDNs, but the ${rawValue} header ${isPlural ? 'fields must not be' : 'field must not be'} stored or forwarded by the shared cache.`,
+            };
+          }
           return {
             role: 'scope',
             title: isPlural ? 'Fields private to browser' : 'Field private to browser',
             body: `Response may be cached by CDNs, but the ${rawValue} header ${isPlural ? 'fields are' : 'field is'} private to the browser.`,
+          };
+        }
+        if (isCdnScope) {
+          return {
+            role: 'scope',
+            title: 'Do not store at CDN',
+            body: 'Shared CDNs and targeted caches must not store this response; browsers follow Cache-Control separately.',
           };
         }
         return {
@@ -385,17 +454,29 @@
           };
         }
         if (secs === 0) {
-          return {
-            role: 'revalidate',
-            title: 'Immediately stale',
-            body: 'Fresh for 0 seconds; caches revalidate before reusing.',
-          };
+          return isCdnScope
+            ? {
+              role: 'revalidate',
+              title: 'CDN stale immediately',
+              body: 'Fresh for 0 seconds in shared caches; the CDN revalidates before reusing.',
+            }
+            : {
+              role: 'revalidate',
+              title: 'Immediately stale',
+              body: 'Fresh for 0 seconds; caches revalidate before reusing.',
+            };
         }
-        return {
-          role: 'freshness',
-          title: `Fresh for ${formatDuration(secs)}`,
-          body: `Reused directly from cache for ${formatSecondsNote(secs)}.`,
-        };
+        return isCdnScope
+          ? {
+            role: 'freshness',
+            title: `CDN fresh for ${formatDuration(secs)}`,
+            body: `Reused directly from the CDN or shared cache for ${formatSecondsNote(secs)}. Browsers ignore this header.`,
+          }
+          : {
+            role: 'freshness',
+            title: `Fresh for ${formatDuration(secs)}`,
+            body: `Reused directly from cache for ${formatSecondsNote(secs)}.`,
+          };
 
       case 's-maxage':
         if (!hasValidSecs) {
@@ -413,19 +494,31 @@
             body: 'Shared caches (CDNs) must revalidate on every request.',
           };
         }
-        return {
-          role: 'freshness',
-          title: `CDN fresh · ${formatDuration(secs)}`,
-          body: `Overrides max-age in shared caches for ${formatSecondsNote(secs)}.`,
-        };
+        return isCdnScope
+          ? {
+            role: 'freshness',
+            title: `CDN fresh · ${formatDuration(secs)}`,
+            body: `Overrides max-age within this targeted header for shared caches for ${formatSecondsNote(secs)}.`,
+          }
+          : {
+            role: 'freshness',
+            title: `CDN fresh · ${formatDuration(secs)}`,
+            body: `Overrides max-age in shared caches for ${formatSecondsNote(secs)}.`,
+          };
 
       case 'immutable':
         if (hasValueArg) return unexpectedValue(key);
-        return {
-          role: 'freshness',
-          title: 'Never changes while fresh',
-          body: 'Browsers skip conditional revalidation even when the user reloads.',
-        };
+        return isCdnScope
+          ? {
+            role: 'freshness',
+            title: 'Never changes while fresh',
+            body: 'Signals the response will not change while fresh; primarily a browser reload optimization with no effect on most CDNs.',
+          }
+          : {
+            role: 'freshness',
+            title: 'Never changes while fresh',
+            body: 'Browsers skip conditional revalidation even when the user reloads.',
+          };
 
       case 'stale-while-revalidate':
         if (!hasValidSecs) {
@@ -440,13 +533,17 @@
           return {
             role: 'stale',
             title: 'No stale grace',
-            body: '0-second window; caches will not serve stale while revalidating.',
+            body: isCdnScope
+              ? '0-second window; CDNs will not serve stale while revalidating.'
+              : '0-second window; caches will not serve stale while revalidating.',
           };
         }
         return {
           role: 'stale',
           title: `Stale grace · ${formatDuration(secs)}`,
-          body: 'Serves stale instantly while refreshing in the background.',
+          body: isCdnScope
+            ? 'CDN serves stale instantly while refreshing in the background.'
+            : 'Serves stale instantly while refreshing in the background.',
         };
 
       case 'stale-if-error':
@@ -462,13 +559,17 @@
           return {
             role: 'stale',
             title: 'No error fallback',
-            body: '0-second window; caches will not serve stale on origin errors.',
+            body: isCdnScope
+              ? '0-second window; CDNs will not serve stale on origin errors.'
+              : '0-second window; caches will not serve stale on origin errors.',
           };
         }
         return {
           role: 'stale',
           title: `Error fallback · ${formatDuration(secs)}`,
-          body: 'Serves stale copy if the origin returns a 5xx error or fails.',
+          body: isCdnScope
+            ? 'CDN serves stale copy if the origin returns a 5xx error or fails.'
+            : 'Serves stale copy if the origin returns a 5xx error or fails.',
         };
 
       case 'no-cache':
@@ -482,24 +583,38 @@
             };
           }
           const isPlural = rawValue.includes(',');
-          return {
-            role: 'revalidate',
-            title: isPlural ? 'Revalidate named fields' : 'Revalidate named field',
-            body: `May be cached, but the ${rawValue} header ${isPlural ? 'fields' : 'field'} must be revalidated or omitted before reuse.`,
-          };
+          return isCdnScope
+            ? {
+              role: 'revalidate',
+              title: isPlural ? 'CDN revalidates fields' : 'CDN revalidates field',
+              body: `May be stored by the CDN, but the ${rawValue} header ${isPlural ? 'fields' : 'field'} must be revalidated or omitted before reuse.`,
+            }
+            : {
+              role: 'revalidate',
+              title: isPlural ? 'Revalidate named fields' : 'Revalidate named field',
+              body: `May be cached, but the ${rawValue} header ${isPlural ? 'fields' : 'field'} must be revalidated or omitted before reuse.`,
+            };
         }
-        return {
-          role: 'revalidate',
-          title: 'Revalidate every time',
-          body: 'May be stored, but caches must check with the origin before reuse.',
-        };
+        return isCdnScope
+          ? {
+            role: 'revalidate',
+            title: 'CDN revalidates every time',
+            body: 'May be stored by the CDN, but it must check with the origin before reuse.',
+          }
+          : {
+            role: 'revalidate',
+            title: 'Revalidate every time',
+            body: 'May be stored, but caches must check with the origin before reuse.',
+          };
 
       case 'must-revalidate':
         if (hasValueArg) return unexpectedValue(key);
         return {
           role: 'revalidate',
           title: 'Never serve stale',
-          body: 'Once expired, caches must revalidate with the origin before serving.',
+          body: isCdnScope
+            ? 'Once expired, the CDN must revalidate with the origin before serving.'
+            : 'Once expired, caches must revalidate with the origin before serving.',
         };
 
       case 'proxy-revalidate':
@@ -507,7 +622,9 @@
         return {
           role: 'revalidate',
           title: 'CDNs never serve stale',
-          body: 'Shared caches must revalidate once expired; browsers are unaffected.',
+          body: isCdnScope
+            ? 'Shared caches must revalidate once expired; this header already targets CDNs only.'
+            : 'Shared caches must revalidate once expired; browsers are unaffected.',
         };
 
       case 'must-understand':
@@ -515,23 +632,33 @@
         return {
           role: 'revalidate',
           title: 'Store only if understood',
-          body: 'Caches may store only if they understand this status code\u2019s semantics.',
+          body: isCdnScope
+            ? 'Shared caches may store only if they understand this status code\u2019s semantics.'
+            : 'Caches may store only if they understand this status code\u2019s semantics.',
         };
 
       case 'no-store':
         if (hasValueArg) return unexpectedValue(key);
-        return {
-          role: 'restrict',
-          title: 'Do not store anywhere',
-          body: 'Browsers, CDNs, and proxies must never save this response to cache.',
-        };
+        return isCdnScope
+          ? {
+            role: 'restrict',
+            title: 'Do not store at CDN',
+            body: 'CDNs and targeted shared caches must not save this response; browsers follow Cache-Control separately.',
+          }
+          : {
+            role: 'restrict',
+            title: 'Do not store anywhere',
+            body: 'Browsers, CDNs, and proxies must never save this response to cache.',
+          };
 
       case 'no-transform':
         if (hasValueArg) return unexpectedValue(key);
         return {
           role: 'restrict',
           title: 'Do not modify payload',
-          body: 'Intermediaries must not compress, transcode, or alter the response.',
+          body: isCdnScope
+            ? 'CDNs and intermediaries must not compress, transcode, or alter the response.'
+            : 'Intermediaries must not compress, transcode, or alter the response.',
         };
 
       case 'post-check':
@@ -570,13 +697,16 @@
   /**
    * Parse raw input into exact character slices so token spans preserve the original text 1:1.
    */
-  function parseHeader(raw) {
+  function parseHeader(raw, options = {}) {
+    const { scope, headerName } = normalizeCcOptions(options);
     const tokens = [];
     const segments = [];
 
-    // Allow users to paste a full "Cache-Control: ..." line without breaking alignment
+    // Allow users to paste a full "Cache-Control: ..." or targeted CDN header line without breaking alignment
     let cursor = 0;
-    const prefixMatch = raw.match(/^(\s*cache-control\s*:\s*)/i);
+    const escapedHeader = headerName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const prefixRe = new RegExp(`^(\\s*(?:cache-control|${escapedHeader})\\s*:\\s*)`, 'i');
+    const prefixMatch = raw.match(prefixRe);
     if (prefixMatch) {
       segments.push({ type: 'prefix', text: prefixMatch[1] });
       cursor = prefixMatch[1].length;
@@ -645,7 +775,7 @@
             title: `Invalid ${lowerName}`,
             body: 'Quoted directive value is missing a closing quote (").',
           }
-          : explainDirective(name, val);
+          : explainDirective(name, val, { scope, headerName });
         const isDeltaDirective = lowerName === 'max-age' || lowerName === 's-maxage'
           || lowerName === 'stale-while-revalidate' || lowerName === 'stale-if-error';
         const tokenObj = {
@@ -800,10 +930,16 @@
   /**
    * Build a calm, accurate one-sentence plain-English synthesis plus any conflict note.
    */
-  function synthesize(tokens) {
+  function synthesize(tokens, options = {}) {
+    const { scope, headerName } = normalizeCcOptions(options);
+    const isCdnScope = scope === 'cdn';
+    const headerLabel = displayHeaderName(headerName);
+
     if (tokens.length === 0) {
       return {
-        summary: 'Type or paste any Cache-Control header above to see how browsers and CDNs handle it.',
+        summary: isCdnScope
+          ? `Type or paste any ${headerLabel} header above to see how CDNs and shared caches handle it.`
+          : 'Type or paste any Cache-Control header above to see how browsers and CDNs handle it.',
         note: '',
       };
     }
@@ -811,14 +947,19 @@
     if (tokens.every((t) => t.diagnostic === 'error')) {
       const hasMalformedKnown = tokens.some((t) => KNOWN_DIRECTIVES.includes(t.name));
       return {
-        summary: hasMalformedKnown
-          ? 'No valid caching directives; browsers and CDNs ignore invalid values and fall back to default caching.'
-          : 'No standard response caching directives; browsers and CDNs ignore these and fall back to default caching.',
+        summary: isCdnScope
+          ? (hasMalformedKnown
+            ? 'No valid CDN caching directives; shared caches ignore invalid values and fall back to Cache-Control or default caching.'
+            : 'No standard CDN caching directives; shared caches ignore these and fall back to Cache-Control or default caching.')
+          : (hasMalformedKnown
+            ? 'No valid caching directives; browsers and CDNs ignore invalid values and fall back to default caching.'
+            : 'No standard response caching directives; browsers and CDNs ignore these and fall back to default caching.'),
         note: '',
       };
     }
 
     const {
+      map,
       has,
       validSecs,
       hasBarePrivate,
@@ -835,6 +976,8 @@
     const sMaxAge = validSecs('s-maxage');
     const swr = validSecs('stale-while-revalidate');
     const sie = validSecs('stale-if-error');
+    const surrogateContentTok = headerName === 'surrogate-control' && has('content') ? map.get('content') : null;
+    const surrogateContentVal = surrogateContentTok && surrogateContentTok.value ? surrogateContentTok.value : '';
 
     const notes = [];
     if (has('public') && hasBarePrivate) {
@@ -875,13 +1018,44 @@
       }
     }
     if (hasBarePrivate && !effectiveNoStore) {
-      const sharedOnly = ['s-maxage', 'proxy-revalidate'].filter(has);
-      if (sharedOnly.length > 0) {
-        const verb = sharedOnly.length === 1 ? 'has' : 'have';
-        notes.push(`Note: private forbids shared caches from storing, so ${listFmt.format(sharedOnly)} ${verb} no effect.`);
+      if (isCdnScope) {
+        const overridden = [];
+        const redundant = [];
+        if (has('public')) overridden.push('public');
+        if (maxAge !== null) {
+          if (maxAge > 0) overridden.push('max-age');
+          else redundant.push('max-age=0');
+        }
+        if (sMaxAge !== null) {
+          if (sMaxAge > 0) overridden.push('s-maxage');
+          else redundant.push('s-maxage=0');
+        }
+        if (has('immutable')) overridden.push('immutable');
+        if (swr !== null) {
+          if (swr > 0) overridden.push('stale-while-revalidate');
+          else redundant.push('stale-while-revalidate=0');
+        }
+        if (sie !== null) {
+          if (sie > 0) overridden.push('stale-if-error');
+          else redundant.push('stale-if-error=0');
+        }
+        for (const d of ['no-cache', 'must-revalidate', 'proxy-revalidate']) {
+          if (has(d)) redundant.push(d);
+        }
+        const sharedOnly = [...overridden, ...redundant].filter((d) => d !== 'public');
+        if (sharedOnly.length > 0) {
+          const verb = sharedOnly.length === 1 ? 'has' : 'have';
+          notes.push(`Note: private forbids shared caches from storing, so ${listFmt.format(sharedOnly)} ${verb} no effect.`);
+        }
+      } else {
+        const sharedOnly = ['s-maxage', 'proxy-revalidate'].filter(has);
+        if (sharedOnly.length > 0) {
+          const verb = sharedOnly.length === 1 ? 'has' : 'have';
+          notes.push(`Note: private forbids shared caches from storing, so ${listFmt.format(sharedOnly)} ${verb} no effect.`);
+        }
       }
     }
-    if (hasBareNoCache && !effectiveNoStore) {
+    if (hasBareNoCache && !effectiveNoStore && !(isCdnScope && hasBarePrivate)) {
       const overriddenByNoCache = [];
       if (maxAge !== null && maxAge > 0) overriddenByNoCache.push('max-age');
       if (sMaxAge !== null && sMaxAge > 0 && !hasBarePrivate) overriddenByNoCache.push('s-maxage');
@@ -904,13 +1078,19 @@
     if (has('must-understand') && !has('no-store')) {
       notes.push('Note: must-understand should be paired with no-store so caches that do not recognize it will not store the response.');
     }
-    if (!effectiveNoStore && !hasBareNoCache) {
+    if (!effectiveNoStore && !hasBareNoCache && !(isCdnScope && hasBarePrivate)) {
       const effectiveSMaxAge = hasBarePrivate ? null : sMaxAge;
       const hasExplicitTtl = maxAge !== null || effectiveSMaxAge !== null;
       const hasPositiveFreshness = (maxAge !== null && maxAge > 0) || (effectiveSMaxAge !== null && effectiveSMaxAge > 0);
-      const hasBrowserPositiveFreshness = maxAge !== null && maxAge > 0;
+      const hasBrowserPositiveFreshness = !isCdnScope && maxAge !== null && maxAge > 0;
 
-      if (has('immutable') && !hasBrowserPositiveFreshness) {
+      if (isCdnScope && effectiveSMaxAge !== null && maxAge !== null && effectiveSMaxAge !== maxAge) {
+        notes.push('Note: s-maxage overrides max-age for shared caches inside this targeted header.');
+      }
+
+      if (has('immutable') && isCdnScope) {
+        notes.push('Note: immutable is a browser reload optimization and has no effect on most CDNs.');
+      } else if (has('immutable') && !hasBrowserPositiveFreshness) {
         if (maxAge === 0) {
           notes.push('Note: immutable is a browser reload optimization and has no effect with max-age=0.');
         } else if (effectiveSMaxAge !== null && effectiveSMaxAge > 0) {
@@ -966,10 +1146,18 @@
       notes.push(`Note: ${listFmt.format(identicalDuplicates)} ${verb} more than once; duplicates are redundant.`);
     }
 
+    const appendSurrogateContent = (text) => {
+      if (!surrogateContentVal) return text;
+      return `${text} Requires surrogate capability ${surrogateContentVal}.`;
+    };
+
     if (effectiveNoStore) {
       const extra = has('no-transform') ? ' Intermediaries cannot modify the payload.' : '';
+      const base = isCdnScope
+        ? `Never stored by CDNs or targeted shared caches; every request passes through to the origin.${extra}`
+        : `Never stored by any browser, CDN, or proxy; every request fetches fresh from the origin.${extra}`;
       return {
-        summary: `Never stored by any browser, CDN, or proxy; every request fetches fresh from the origin.${extra}`,
+        summary: appendSurrogateContent(base),
         note: notes.join(' '),
       };
     }
@@ -983,7 +1171,9 @@
     const wrapMustUnderstand = (text) => {
       if (!hasMustUnderstandNoStore) return text;
       const lowered = text.charAt(0).toLowerCase() + text.slice(1);
-      return `For caches that understand this status code: ${lowered} Other caches do not store it.`;
+      return isCdnScope
+        ? `For shared caches that understand this status code: ${lowered} Other shared caches do not store it.`
+        : `For caches that understand this status code: ${lowered} Other caches do not store it.`;
     };
 
     const appendFieldExtras = (text) => {
@@ -991,18 +1181,30 @@
       if (!isPrivate && fieldPrivateValues.length > 0) {
         const fields = fieldPrivateValues.join(', ');
         const isPlural = fields.includes(',');
-        out += ` The ${fields} header ${isPlural ? 'fields are' : 'field is'} kept private to the browser.`;
+        out += isCdnScope
+          ? ` The ${fields} header ${isPlural ? 'fields are' : 'field is'} excluded from the shared cache.`
+          : ` The ${fields} header ${isPlural ? 'fields are' : 'field is'} kept private to the browser.`;
       }
       if (!isNoCache && fieldNoCacheValues.length > 0) {
         const fields = fieldNoCacheValues.join(', ');
         const isPlural = fields.includes(',');
         out += ` The ${fields} header ${isPlural ? 'fields' : 'field'} must be revalidated or omitted before reuse.`;
       }
-      return out;
+      return appendSurrogateContent(out);
     };
 
+    if (isCdnScope && isPrivate) {
+      const extra = has('no-transform') ? ' Intermediaries cannot modify the payload.' : '';
+      return {
+        summary: wrapMustUnderstand(appendFieldExtras(`Not stored by CDNs or targeted shared caches; Cache-Control governs browsers separately.${extra}`)),
+        note: notes.join(' '),
+      };
+    }
+
     if (isNoCache) {
-      const where = isPrivate ? 'only in the user\u2019s browser' : 'by browsers and CDNs';
+      const where = isCdnScope
+        ? 'by CDNs and shared caches'
+        : (isPrivate ? 'only in the user\u2019s browser' : 'by browsers and CDNs');
       const sieClause = sie !== null && sie > 0 ? `, with a fallback of up to ${formatDuration(sie)} if the origin errors` : '';
       const extra = has('no-transform') ? ' Intermediaries cannot modify the payload.' : '';
       const base = `Stored ${where}, but revalidated with the origin server on every request before reuse${sieClause}.${extra}`;
@@ -1015,7 +1217,39 @@
     let summary = '';
     let isAuxiliaryFallback = false;
 
-    if (isPrivate) {
+    if (isCdnScope) {
+      const cdnTtl = sMaxAge !== null ? sMaxAge : maxAge;
+      if (cdnTtl !== null && cdnTtl > 0) {
+        summary = `Cached by shared CDNs for ${formatDuration(cdnTtl)}`;
+      } else if (cdnTtl === 0) {
+        if (swr !== null && swr > 0) {
+          summary = 'Stored by shared CDNs, immediately stale';
+        } else if (isMustReval || isProxyReval || sMaxAge !== null) {
+          summary = 'Stored by shared CDNs, immediately stale, and strictly revalidated with the origin before reuse';
+        } else {
+          summary = 'Stored by shared CDNs, but immediately stale and revalidated before reuse';
+        }
+      } else if (has('public')) {
+        summary = 'Allowed in shared CDN caches using heuristic freshness';
+      } else if (hasMustUnderstandNoStore) {
+        const extra = has('no-transform') ? ' Intermediaries cannot modify the payload.' : '';
+        return {
+          summary: appendFieldExtras(`Stored only by shared caches that understand this status code (using heuristic freshness); other shared caches do not store it.${extra}`),
+          note: notes.join(' '),
+        };
+      } else if (surrogateContentVal) {
+        summary = `Declares surrogate capability requirements (${surrogateContentVal}) without an explicit CDN freshness lifetime.`;
+        return {
+          summary: wrapMustUnderstand(summary),
+          note: notes.join(' '),
+        };
+      } else if (fieldPrivateValues.length > 0 || fieldNoCacheValues.length > 0) {
+        summary = 'Allowed in shared CDN caches using heuristic freshness';
+      } else {
+        summary = 'Applies auxiliary CDN caching rules without an explicit freshness lifetime';
+        isAuxiliaryFallback = true;
+      }
+    } else if (isPrivate) {
       if (maxAge !== null && maxAge > 0) {
         summary = `Cached only in the user\u2019s browser for ${formatDuration(maxAge)}`;
       } else if (maxAge === 0) {
@@ -1085,7 +1319,7 @@
     const effectiveSMaxAge = isPrivate ? null : sMaxAge;
     const hasExplicitTtl = maxAge !== null || effectiveSMaxAge !== null;
     const hasPositiveTtl = (maxAge !== null && maxAge > 0) || (effectiveSMaxAge !== null && effectiveSMaxAge > 0);
-    const hasBrowserPositiveTtl = maxAge !== null && maxAge > 0;
+    const hasBrowserPositiveTtl = !isCdnScope && maxAge !== null && maxAge > 0;
     const strictRevalName = isMustReval ? 'must-revalidate' : (isProxyReval && !isPrivate ? 'proxy-revalidate' : '');
     const strictCaveat = strictRevalName
       ? ` (though strict caches may refuse stale due to ${strictRevalName})`
@@ -1117,13 +1351,13 @@
       emittedStrictCaveat = Boolean(strictCaveat);
     } else if (hasPositiveTtl) {
       const when = isImmutable && hasBrowserPositiveTtl ? 'once expired' : 'on the next request';
-      const hasSharedOnlyTtl = maxAge === null && effectiveSMaxAge !== null && effectiveSMaxAge > 0;
+      const hasSharedOnlyTtl = isCdnScope || (maxAge === null && effectiveSMaxAge !== null && effectiveSMaxAge > 0);
       const impliesCdnStrict = effectiveSMaxAge !== null && effectiveSMaxAge > 0;
-      if (isMustReval) {
+      if (isMustReval || (isCdnScope && isProxyReval)) {
         clauses.push('then strictly revalidated with the origin before reuse');
-      } else if (hasSharedOnlyTtl) {
+      } else if (hasSharedOnlyTtl && impliesCdnStrict) {
         clauses.push('then strictly revalidated with the origin before reuse');
-      } else if ((isProxyReval && !isPrivate) || impliesCdnStrict) {
+      } else if (!isCdnScope && ((isProxyReval && !isPrivate) || impliesCdnStrict)) {
         clauses.push('then revalidated with the origin (strictly by CDNs)');
       } else {
         clauses.push(`then revalidated with the origin ${when}`);
@@ -1152,7 +1386,10 @@
    * Suggest typical resource types / URL strategies for well-defined caching archetypes.
    * Returns an empty string for ambiguous or auxiliary-only headers rather than guessing.
    */
-  function getUseCase(tokens) {
+  function getUseCase(tokens, options = {}) {
+    const { scope, headerName } = normalizeCcOptions(options);
+    const isCdnScope = scope === 'cdn';
+
     if (tokens.length === 0 || tokens.every((t) => t.diagnostic === 'error')) {
       return '';
     }
@@ -1171,6 +1408,41 @@
     const sMaxAge = validSecs('s-maxage');
     const swr = validSecs('stale-while-revalidate');
     const isImmutable = has('immutable');
+
+    if (isCdnScope) {
+      if (hasMustUnderstandNoStore) {
+        return 'Best for shared-cache responses with uncommon cacheable status codes; CDNs that understand the status code may store it while others bypass caching.';
+      }
+      if (effectiveNoStore) {
+        return 'Best for dynamic, personalized, or sensitive responses that must bypass the CDN edge cache on every request.';
+      }
+      if (isPrivate) {
+        return 'Best for keeping responses out of the shared CDN edge cache while letting Cache-Control govern browsers.';
+      }
+      if (hasBareNoCache) {
+        return 'Best for HTML or API responses that the CDN may store but must revalidate with the origin before serving.';
+      }
+      const cdnTtl = sMaxAge !== null ? sMaxAge : maxAge;
+      if (cdnTtl === 0) {
+        return 'Best for forcing the CDN to revalidate on every request while Cache-Control controls browsers separately.';
+      }
+      if (cdnTtl !== null && cdnTtl > 0) {
+        if (swr !== null && swr > 0) {
+          return 'Best for edge-cached HTML, feeds, or API responses where serving stale from the CDN during background refresh is acceptable.';
+        }
+        if (cdnTtl >= 2592000) {
+          return 'Best for versioned or rarely changing static assets cached long-term at the CDN edge.';
+        }
+        if (cdnTtl >= 3600) {
+          return 'Best for semi-static pages, media, or API responses cached at the CDN edge where occasional staleness is fine.';
+        }
+        return 'Best for frequently updated HTML pages, feeds, or public API responses cached briefly at the CDN edge.';
+      }
+      if (headerName === 'surrogate-control' && has('content')) {
+        return 'Best for signaling edge processing capabilities (such as ESI fragments) to the CDN.';
+      }
+      return '';
+    }
 
     if (hasMustUnderstandNoStore) {
       return 'Best for responses with uncommon cacheable status codes; caches that understand the status code ignore no-store, while others fall back to not storing it.';
@@ -1279,7 +1551,10 @@
   /**
    * Mark valid directives that are superseded, redundant, or missing a recommended companion directive.
    */
-  function markDiagnostics(tokens) {
+  function markDiagnostics(tokens, options = {}) {
+    const { scope } = normalizeCcOptions(options);
+    const isCdnScope = scope === 'cdn';
+
     const {
       has,
       validSecs,
@@ -1292,7 +1567,7 @@
     const maxAge = validSecs('max-age');
     const effectiveSMaxAge = hasBarePrivate ? null : validSecs('s-maxage');
     const hasExplicitTtl = maxAge !== null || effectiveSMaxAge !== null;
-    const hasBrowserPositiveFreshness = maxAge !== null && maxAge > 0;
+    const hasBrowserPositiveFreshness = !isCdnScope && maxAge !== null && maxAge > 0;
     const missingNoStoreForMustUnderstand = has('must-understand') && !has('no-store');
     const staleOrRevalNeedsTtl = new Set([
       'stale-while-revalidate', 'stale-if-error', 'must-revalidate', 'proxy-revalidate',
@@ -1303,7 +1578,13 @@
       'stale-while-revalidate', 'stale-if-error',
       'no-cache', 'must-revalidate', 'proxy-revalidate',
     ]);
-    const overriddenByPrivate = new Set(['public', 's-maxage', 'proxy-revalidate']);
+    const overriddenByPrivate = isCdnScope
+      ? new Set([
+        'public', 'max-age', 's-maxage', 'immutable',
+        'stale-while-revalidate', 'stale-if-error',
+        'no-cache', 'must-revalidate', 'proxy-revalidate',
+      ])
+      : new Set(['public', 's-maxage', 'proxy-revalidate']);
     const overriddenByNoCache = new Set([
       'must-revalidate', 'proxy-revalidate', 'max-age', 's-maxage',
       'immutable', 'stale-while-revalidate',
@@ -1319,11 +1600,13 @@
         tok.diagnostic = 'superseded';
       } else if (hasBareNoCache && overriddenByNoCache.has(tok.name)) {
         tok.diagnostic = 'superseded';
+      } else if (isCdnScope && !effectiveNoStore && !hasBarePrivate && !hasBareNoCache && effectiveSMaxAge !== null && maxAge !== null && effectiveSMaxAge !== maxAge && tok.name === 'max-age') {
+        tok.diagnostic = 'superseded';
       } else if (!effectiveNoStore && !hasBareNoCache && effectiveSMaxAge !== null && tok.name === 'proxy-revalidate') {
         tok.diagnostic = 'superseded';
       } else if (missingNoStoreForMustUnderstand && tok.name === 'must-understand') {
         tok.diagnostic = 'warning';
-      } else if (!effectiveNoStore && !hasBareNoCache && tok.name === 'immutable' && !hasBrowserPositiveFreshness) {
+      } else if (!effectiveNoStore && !hasBareNoCache && !(isCdnScope && hasBarePrivate) && tok.name === 'immutable' && (isCdnScope || !hasBrowserPositiveFreshness)) {
         tok.diagnostic = 'warning';
       } else if (!effectiveNoStore && !hasBareNoCache && !hasExplicitTtl && staleOrRevalNeedsTtl.has(tok.name)) {
         tok.diagnostic = 'warning';
@@ -1337,7 +1620,10 @@
    * Build normalized timeline tracks with proportional logarithmic segment spans.
    * Returns an empty array when no positive caching windows exist.
    */
-  function buildTimelineTracks(tokens) {
+  function buildTimelineTracks(tokens, options = {}) {
+    const { scope } = normalizeCcOptions(options);
+    const isCdnScope = scope === 'cdn';
+
     const {
       map,
       has,
@@ -1347,7 +1633,7 @@
       effectiveNoStore,
     } = analyzeTokens(tokens);
 
-    if (effectiveNoStore || hasBareNoCache) {
+    if (effectiveNoStore || hasBareNoCache || (isCdnScope && hasBarePrivate)) {
       return [];
     }
 
@@ -1360,14 +1646,30 @@
     const isMustReval = has('must-revalidate');
     const isProxyReval = has('proxy-revalidate');
 
-    const hasPositiveTime = (maxAge > 0) || (sMaxAge > 0) || (swr > 0) || (sie > 0);
+    const hasPositiveTime = isCdnScope
+      ? (((sMaxAge !== null ? sMaxAge : maxAge) > 0) || (swr > 0) || (sie > 0))
+      : ((maxAge > 0) || (sMaxAge > 0) || (swr > 0) || (sie > 0));
     if (!hasPositiveTime) {
       return [];
     }
 
-    // Build either 1 unified track or 2 parallel tracks (Browser vs CDN)
+    // Build either 1 unified track, 1 CDN-only track, or 2 parallel tracks (Browser vs CDN)
     const rawTracks = [];
-    if (isPrivate) {
+    if (isCdnScope) {
+      const cdnFresh = sMaxAge !== null ? sMaxAge : maxAge;
+      const freshTok = sMaxAge !== null ? map.get('s-maxage') : map.get('max-age');
+      rawTracks.push({
+        scope: 'CDN / shared cache',
+        isShared: true,
+        isCdnOnly: true,
+        hasExplicitTtl: cdnFresh !== null,
+        fresh: cdnFresh ?? 0,
+        freshTok,
+        swr,
+        sie,
+        strictReval: isMustReval || isProxyReval || sMaxAge !== null,
+      });
+    } else if (isPrivate) {
       rawTracks.push({ scope: 'Browser', isShared: false, hasExplicitTtl: maxAge !== null, fresh: maxAge ?? 0, freshTok: map.get('max-age'), swr, sie });
       rawTracks.push({ scope: 'CDN / shared cache', isShared: true, isCdnOnly: true, bypass: true, bypassTok: map.get('private') });
     } else if (sMaxAge !== null && maxAge !== null && (sMaxAge !== maxAge || !isMustReval)) {
@@ -1484,7 +1786,7 @@
   }
 
   /**
-   * Real-world HTTP Archive fun facts (mobile crawl sample, % of Cache-Control responses).
+   * Real-world HTTP Archive fun facts (mobile root-page responses with Cache-Control).
    */
   function getArchiveFact(tokens) {
     if (tokens.length === 0) return null;
@@ -1508,62 +1810,62 @@
       const isTop = REAL_WORLD_BANK[0] && canonicalHeaderKey(REAL_WORLD_BANK[0]) === 'immutable, max-age=31536000, public';
       const pct = ARCHIVE_STATS.exact['immutable,max-age=31536000,public'];
       return isTop
-        ? `The #1 most common Cache-Control header on the web, seen on ${pct}% of responses.`
-        : `One of the most common Cache-Control headers on the web, seen on ${pct}% of responses.`;
+        ? `The #1 most common Cache-Control header, seen on ${pct}% of mobile root-page responses with Cache-Control.`
+        : `One of the most common Cache-Control headers, seen on ${pct}% of mobile root-page responses with Cache-Control.`;
     }
     if (normalizedSet === 'must-revalidate,no-cache,no-store') {
-      return `Seen on ${ARCHIVE_STATS.exact['must-revalidate,no-cache,no-store']}% of responses (counting spacing variants), mostly from legacy server defaults.`;
+      return `Seen on ${ARCHIVE_STATS.exact['must-revalidate,no-cache,no-store']}% of mobile root-page responses with Cache-Control (counting spacing, casing, and order variants), mostly from legacy server defaults.`;
     }
     if (normalizedSet === 'must-revalidate,no-cache') {
-      return `Seen on ${ARCHIVE_STATS.exact['must-revalidate,no-cache']}% of responses across the web.`;
+      return `Seen on ${ARCHIVE_STATS.exact['must-revalidate,no-cache']}% of mobile root-page responses with Cache-Control.`;
     }
     if (normalizedSet === 'no-cache') {
-      return `${ARCHIVE_STATS.directives['no-cache']}% of responses include no-cache, and ${ARCHIVE_STATS.exact['no-cache']}% send it on its own.`;
+      return `${ARCHIVE_STATS.directives['no-cache']}% of mobile root-page responses with Cache-Control include no-cache, and ${ARCHIVE_STATS.exact['no-cache']}% send it on its own.`;
     }
     if (normalizedSet === 'no-store') {
-      return `${ARCHIVE_STATS.directives['no-store']}% of responses include no-store, though only ${ARCHIVE_STATS.exact['no-store']}% send it cleanly by itself.`;
+      return `${ARCHIVE_STATS.directives['no-store']}% of mobile root-page responses with Cache-Control include no-store, though only ${ARCHIVE_STATS.exact['no-store']}% send it cleanly by itself.`;
     }
 
     // Notable legacy / TTL / directive easter eggs
     if (allNames.has('post-check') || allNames.has('pre-check')) {
-      return `Still sent on ${ARCHIVE_STATS.directives['post-check']}% of web responses 25+ years after IE5, mostly from PHP\u2019s default session limiter.`;
+      return `Still sent on ${ARCHIVE_STATS.directives['post-check']}% of mobile root-page responses with Cache-Control 25+ years after IE5, mostly from PHP\u2019s default session limiter.`;
     }
     const maxAge = secs('max-age');
     if (maxAge === 31557600) {
-      return `31,557,600 seconds is 1 Julian year (365.25 days), used on ${ARCHIVE_STATS.maxAge[31557600]}% of responses.`;
+      return `31,557,600 seconds is 1 Julian year (365.25 days), used on ${ARCHIVE_STATS.maxAge[31557600]}% of mobile root-page responses with Cache-Control.`;
     }
     if (maxAge === 315360000) {
-      return `10 years: a classic \u201ccache forever\u201d TTL sent on ${ARCHIVE_STATS.maxAge[315360000]}% of responses.`;
+      return `10 years: a classic \u201ccache forever\u201d TTL sent on ${ARCHIVE_STATS.maxAge[315360000]}% of mobile root-page responses with Cache-Control.`;
     }
     if (has('stale-while-revalidate')) {
-      return `stale-while-revalidate appears on ${ARCHIVE_STATS.directives['stale-while-revalidate']}% of responses across the web.`;
+      return `stale-while-revalidate appears on ${ARCHIVE_STATS.directives['stale-while-revalidate']}% of mobile root-page responses with Cache-Control.`;
     }
     if (has('stale-if-error')) {
-      return `stale-if-error appears on ${ARCHIVE_STATS.directives['stale-if-error']}% of responses across the web.`;
+      return `stale-if-error appears on ${ARCHIVE_STATS.directives['stale-if-error']}% of mobile root-page responses with Cache-Control.`;
     }
     if (maxAge === 31536000) {
-      return `A 1-year max-age is the web\u2019s favorite long-term TTL, used on ${ARCHIVE_STATS.maxAge[31536000]}% of responses.`;
+      return `A 1-year max-age is the web\u2019s favorite long-term TTL, used on ${ARCHIVE_STATS.maxAge[31536000]}% of mobile root-page responses with Cache-Control.`;
     }
     if (has('immutable')) {
-      return `immutable appears on ${ARCHIVE_STATS.directives.immutable}% of responses across the web.`;
+      return `immutable appears on ${ARCHIVE_STATS.directives.immutable}% of mobile root-page responses with Cache-Control.`;
     }
     if (has('s-maxage')) {
-      return `s-maxage appears on ${ARCHIVE_STATS.directives['s-maxage']}% of responses across the web.`;
+      return `s-maxage appears on ${ARCHIVE_STATS.directives['s-maxage']}% of mobile root-page responses with Cache-Control.`;
     }
     if (maxAge === 2592000) {
-      return `A 30-day max-age appears on ${ARCHIVE_STATS.maxAge[2592000]}% of responses.`;
+      return `A 30-day max-age appears on ${ARCHIVE_STATS.maxAge[2592000]}% of mobile root-page responses with Cache-Control.`;
     }
     if (maxAge === 86400) {
-      return `A 1-day max-age appears on ${ARCHIVE_STATS.maxAge[86400]}% of responses.`;
+      return `A 1-day max-age appears on ${ARCHIVE_STATS.maxAge[86400]}% of mobile root-page responses with Cache-Control.`;
     }
     if (maxAge === 604800) {
-      return `A 7-day max-age appears on ${ARCHIVE_STATS.maxAge[604800]}% of responses.`;
+      return `A 7-day max-age appears on ${ARCHIVE_STATS.maxAge[604800]}% of mobile root-page responses with Cache-Control.`;
     }
     if (maxAge === 3600) {
-      return `A 1-hour max-age appears on ${ARCHIVE_STATS.maxAge[3600]}% of responses.`;
+      return `A 1-hour max-age appears on ${ARCHIVE_STATS.maxAge[3600]}% of mobile root-page responses with Cache-Control.`;
     }
     if (maxAge === 0) {
-      return `max-age=0 appears on ${ARCHIVE_STATS.maxAge[0]}% of responses.`;
+      return `max-age=0 appears on ${ARCHIVE_STATS.maxAge[0]}% of mobile root-page responses with Cache-Control.`;
     }
 
     return null;

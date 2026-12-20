@@ -1053,5 +1053,302 @@ describe('adversarial audit regressions (all 17 findings)', () => {
   });
 });
 
+describe('P1 audit fixes (#4, #5, #6, #7, #8)', () => {
+  it('#4 scopes targeted CDN headers (CDN-Cache-Control / Surrogate-Control) to shared caches only', () => {
+    const cdnOpts = { scope: 'cdn', headerName: 'cdn-cache-control' };
+    const maxAgeParsed = parseHeader('max-age=3600', cdnOpts);
+    markDiagnostics(maxAgeParsed.tokens, cdnOpts);
+    const maxAgeSyn = synthesize(maxAgeParsed.tokens, cdnOpts);
+    assert.doesNotMatch(maxAgeSyn.summary, /browser/i);
+    assert.match(maxAgeSyn.summary, /shared CDNs for 1 hour/i);
+    assert.doesNotMatch(maxAgeParsed.tokens[0].title, /browser/i);
+    assert.match(maxAgeParsed.tokens[0].title, /CDN fresh/i);
+    assert.match(maxAgeParsed.tokens[0].body, /Browsers ignore this header/i);
+
+    const maxAgeTracks = buildTimelineTracks(maxAgeParsed.tokens, cdnOpts);
+    assert.equal(maxAgeTracks.length, 1);
+    assert.equal(maxAgeTracks[0].scope, 'CDN / shared cache');
+    assert.match(getUseCase(maxAgeParsed.tokens, cdnOpts), /CDN edge/i);
+    assert.doesNotMatch(getUseCase(maxAgeParsed.tokens, cdnOpts), /bfcache/i);
+
+    const noStoreParsed = parseHeader('no-store', cdnOpts);
+    markDiagnostics(noStoreParsed.tokens, cdnOpts);
+    const noStoreSyn = synthesize(noStoreParsed.tokens, cdnOpts);
+    assert.doesNotMatch(noStoreSyn.summary, /browser/i);
+    assert.match(noStoreSyn.summary, /Never stored by CDNs or targeted shared caches/i);
+    assert.doesNotMatch(getUseCase(noStoreParsed.tokens, cdnOpts), /bfcache/i);
+    assert.deepEqual(buildTimelineTracks(noStoreParsed.tokens, cdnOpts), []);
+
+    const noCacheParsed = parseHeader('no-cache', cdnOpts);
+    markDiagnostics(noCacheParsed.tokens, cdnOpts);
+    assert.doesNotMatch(synthesize(noCacheParsed.tokens, cdnOpts).summary, /browser/i);
+    assert.match(synthesize(noCacheParsed.tokens, cdnOpts).summary, /Stored by CDNs and shared caches/i);
+
+    const privParsed = parseHeader('private, max-age=3600', cdnOpts);
+    markDiagnostics(privParsed.tokens, cdnOpts);
+    assert.equal(privParsed.tokens[1].diagnostic, 'superseded');
+    assert.match(synthesize(privParsed.tokens, cdnOpts).summary, /Not stored by CDNs/i);
+    assert.deepEqual(buildTimelineTracks(privParsed.tokens, cdnOpts), []);
+
+    const diffTtl = parseHeader('max-age=60, s-maxage=3600', cdnOpts);
+    markDiagnostics(diffTtl.tokens, cdnOpts);
+    assert.equal(diffTtl.tokens[0].diagnostic, 'superseded');
+    assert.match(synthesize(diffTtl.tokens, cdnOpts).summary, /Cached by shared CDNs for 1 hour/i);
+    assert.match(synthesize(diffTtl.tokens, cdnOpts).note, /s-maxage overrides max-age/i);
+
+    const immParsed = parseHeader('max-age=3600, immutable', cdnOpts);
+    markDiagnostics(immParsed.tokens, cdnOpts);
+    assert.equal(immParsed.tokens[1].diagnostic, 'warning');
+    assert.match(synthesize(immParsed.tokens, cdnOpts).note, /browser reload optimization/i);
+
+    // Default scope='all' stays backwards compatible
+    const defaultParsed = parseHeader('max-age=3600');
+    assert.match(synthesize(defaultParsed.tokens).summary, /browsers and CDNs/i);
+  });
+
+  it('#4 recognizes Surrogate-Control: content="ESI/1.0" as a valid scope directive', () => {
+    const scOpts = { scope: 'cdn', headerName: 'surrogate-control' };
+    const { tokens } = parseHeader('Surrogate-Control: content="ESI/1.0", max-age=300', scOpts);
+    markDiagnostics(tokens, scOpts);
+    assert.equal(tokens.length, 2);
+    assert.equal(tokens[0].name, 'content');
+    assert.equal(tokens[0].value, 'ESI/1.0');
+    assert.equal(tokens[0].role, 'scope');
+    assert.equal(tokens[0].diagnostic, undefined);
+    assert.match(tokens[0].body, /ESI\/1\.0/);
+    assert.match(synthesize(tokens, scOpts).summary, /Requires surrogate capability ESI\/1\.0/);
+
+    const contentOnly = parseHeader('content="ESI/1.0"', scOpts).tokens;
+    assert.equal(contentOnly[0].diagnostic, undefined);
+    assert.match(synthesize(contentOnly, scOpts).summary, /surrogate capability requirements \(ESI\/1\.0\)/);
+    assert.match(getUseCase(contentOnly, scOpts), /ESI/i);
+
+    // Empty or missing content value is invalid
+    const emptyContent = parseHeader('content=""', scOpts).tokens;
+    assert.equal(emptyContent[0].diagnostic, 'error');
+
+    // In regular Cache-Control, content is still an unknown directive error
+    const ccContent = parseHeader('content="ESI/1.0"').tokens;
+    assert.equal(ccContent[0].diagnostic, 'error');
+  });
+
+  it('#4 maintains bidirectional diagnostic/note invariant in CDN scope', () => {
+    const cdnOpts = { scope: 'cdn', headerName: 'cdn-cache-control' };
+    const cases = [
+      'max-age=3600',
+      'no-store',
+      'no-store, max-age=3600',
+      'private',
+      'private, max-age=3600',
+      'private, no-cache',
+      'no-cache',
+      'no-cache, max-age=3600',
+      'max-age=60, s-maxage=3600',
+      'max-age=3600, s-maxage=3600',
+      'max-age=3600, immutable',
+      's-maxage=3600, proxy-revalidate',
+      'must-understand',
+      'stale-while-revalidate=60',
+    ];
+    for (const header of cases) {
+      const { tokens } = parseHeader(header, cdnOpts);
+      markDiagnostics(tokens, cdnOpts);
+      const { note } = synthesize(tokens, cdnOpts);
+      const hasNote = note.length > 0;
+      const hasWarningUnderline = tokens.some((t) => t.diagnostic === 'superseded' || t.diagnostic === 'warning');
+      assert.equal(hasNote, hasWarningUnderline, `CDN invariant mismatch for "${header}": note="${note}"`);
+    }
+  });
+
+  it('#5 qualifies HTTP Archive fact prose as mobile root-page responses with Cache-Control', () => {
+    const samples = [
+      'public, max-age=31536000, immutable',
+      'no-cache, no-store, must-revalidate',
+      'no-cache, must-revalidate',
+      'no-cache',
+      'no-store',
+      'post-check=0',
+      'max-age=31557600',
+      'max-age=315360000',
+      'stale-while-revalidate=60',
+      'stale-if-error=86400',
+      'max-age=31536000',
+      'immutable',
+      's-maxage=3600',
+      'max-age=2592000',
+      'max-age=86400',
+      'max-age=604800',
+      'max-age=3600',
+      'max-age=0',
+    ];
+    for (const header of samples) {
+      const fact = getArchiveFact(parseHeader(header).tokens);
+      assert.ok(fact, `Expected fact for "${header}"`);
+      assert.match(fact, /of mobile root-page responses with Cache-Control/, `Unexpected fact prose for "${header}": ${fact}`);
+      assert.doesNotMatch(fact, /responses across the web/i);
+    }
+  });
+
+  it('#6 splits multi-block curl -iL redirects and 1xx responses, defaulting to the final block', async () => {
+    const { parseRawHttpHeaders } = await import('./lib/http-parser.mjs');
+
+    const redirectRaw = [
+      'HTTP/2 301',
+      'location: https://example.com/',
+      'cache-control: max-age=31536000',
+      '',
+      'HTTP/2 200',
+      'cache-control: no-store',
+      'content-type: text/html',
+    ].join('\n');
+    const redirectRes = parseRawHttpHeaders(redirectRaw);
+    assert.equal(redirectRes.statusLine, 'HTTP/2 200');
+    assert.equal(redirectRes.skippedBlocks, 1);
+    assert.equal(redirectRes.blocks.length, 2);
+    assert.deepEqual(
+      redirectRes.entries.map((e) => `${e.name}: ${e.value}`),
+      ['cache-control: no-store', 'content-type: text/html'],
+    );
+    assert.equal(redirectRes.blocks[0].statusLine, 'HTTP/2 301');
+
+    // 103 Early Hints without blank line before 200 OK
+    const earlyHintsRaw = [
+      'HTTP/2 103',
+      'link: </app.js>; rel=preload; as=script',
+      'HTTP/2 200',
+      'cache-control: public, max-age=3600',
+    ].join('\n');
+    const earlyHintsRes = parseRawHttpHeaders(earlyHintsRaw);
+    assert.equal(earlyHintsRes.statusLine, 'HTTP/2 200');
+    assert.equal(earlyHintsRes.skippedBlocks, 1);
+    assert.deepEqual(
+      earlyHintsRes.entries.map((e) => `${e.name}: ${e.value}`),
+      ['cache-control: public, max-age=3600'],
+    );
+
+    // 100 Continue with no headers followed by 200 OK
+    const continueRaw = [
+      'HTTP/1.1 100 Continue',
+      '',
+      'HTTP/1.1 200 OK',
+      'Content-Type: text/plain',
+    ].join('\n');
+    const continueRes = parseRawHttpHeaders(continueRaw);
+    assert.equal(continueRes.statusLine, 'HTTP/1.1 200 OK');
+    assert.equal(continueRes.skippedBlocks, 1);
+    assert.equal(continueRes.entries.length, 1);
+    assert.equal(continueRes.entries[0].name, 'content-type');
+  });
+
+  it('#7 fixes all 5 Age and Expires interplay bugs', async () => {
+    const { parseRawHttpHeaders } = await import('./lib/http-parser.mjs');
+    const { analyzeResponseInterplay } = await import('./lib/interplay.mjs');
+
+    // (a) Skip Age interplay when no-store or bare no-cache
+    const noStoreAge = analyzeResponseInterplay(parseRawHttpHeaders([
+      'Cache-Control: no-store, max-age=3600',
+      'Age: 500',
+    ].join('\n')).entries);
+    assert.ok(!noStoreAge.byGroup.caching.some((f) => f.ruleId.startsWith('http-interplay-age-')));
+
+    const noCacheAge = analyzeResponseInterplay(parseRawHttpHeaders([
+      'Cache-Control: no-cache, max-age=3600',
+      'Age: 500',
+    ].join('\n')).entries);
+    assert.ok(!noCacheAge.byGroup.caching.some((f) => f.ruleId.startsWith('http-interplay-age-')));
+
+    // (b) Ignore s-maxage when private is set
+    const privSMaxAge = analyzeResponseInterplay(parseRawHttpHeaders([
+      'Cache-Control: private, max-age=3600, s-maxage=60',
+      'Age: 100',
+    ].join('\n')).entries);
+    const privAgeNote = privSMaxAge.byGroup.caching.find((f) => f.ruleId.startsWith('http-interplay-age-'));
+    assert.ok(privAgeNote);
+    assert.equal(privAgeNote.ruleId, 'http-interplay-age-remaining');
+    assert.match(privAgeNote.message, /1 hour/);
+
+    // (c) Distinguish s-maxage vs max-age for Expires
+    const sMaxExpires = analyzeResponseInterplay(parseRawHttpHeaders([
+      'Cache-Control: s-maxage=3600',
+      'Expires: Wed, 21 Oct 2027 07:28:00 GMT',
+    ].join('\n')).entries);
+    const sMaxExpNote = sMaxExpires.byGroup.caching.find((f) => f.ruleId === 'http-interplay-maxage-overrides-expires');
+    assert.ok(sMaxExpNote);
+    assert.match(sMaxExpNote.message, /s-maxage overrides Expires for shared caches\/CDNs/i);
+    assert.match(sMaxExpNote.message, /browsers ignore s-maxage and still evaluate Expires/i);
+
+    const bothExpires = analyzeResponseInterplay(parseRawHttpHeaders([
+      'Cache-Control: max-age=60, s-maxage=3600',
+      'Expires: Wed, 21 Oct 2027 07:28:00 GMT',
+    ].join('\n')).entries);
+    const bothExpNote = bothExpires.byGroup.caching.find((f) => f.ruleId === 'http-interplay-maxage-overrides-expires');
+    assert.ok(bothExpNote);
+    assert.match(bothExpNote.message, /s-maxage overrides Expires.*max-age overrides Expires/i);
+
+    // (d) Report both CDN and browser freshness when max-age and s-maxage differ
+    const diffAge = analyzeResponseInterplay(parseRawHttpHeaders([
+      'Cache-Control: s-maxage=60, max-age=3600',
+      'Age: 100',
+    ].join('\n')).entries);
+    const diffAgeNote = diffAge.byGroup.caching.find((f) => f.ruleId === 'http-interplay-age-exceeds-ttl');
+    assert.ok(diffAgeNote);
+    assert.equal(diffAgeNote.severity, 'warning');
+    assert.match(diffAgeNote.message, /CDN is stale/i);
+    assert.match(diffAgeNote.message, /browser has 58 minutes and 20 seconds remaining/i);
+
+    // (e) Clamp huge Age values to safe integer without float precision loss
+    const hugeAge = analyzeResponseInterplay(parseRawHttpHeaders([
+      'Cache-Control: max-age=3600',
+      'Age: 999999999999999999999999',
+    ].join('\n')).entries);
+    const hugeAgeNote = hugeAge.byGroup.caching.find((f) => f.ruleId === 'http-interplay-age-exceeds-ttl');
+    assert.ok(hugeAgeNote);
+    assert.match(hugeAgeNote.message, /extreme value, clamped/i);
+    assert.doesNotMatch(hugeAgeNote.message, /31709791983764584/);
+  });
+
+  it('#8 uses first-wins for duplicate Cache-Control numeric directives and warns on cross-header conflicts', async () => {
+    const { parseRawHttpHeaders } = await import('./lib/http-parser.mjs');
+    const { analyzeResponseInterplay } = await import('./lib/interplay.mjs');
+
+    const conflictRes = analyzeResponseInterplay(parseRawHttpHeaders([
+      'Cache-Control: public, max-age=3600',
+      'Cache-Control: max-age=60',
+      'Age: 100',
+    ].join('\n')).entries);
+    // First-wins: max-age=3600 leaves 58m 20s remaining (not stale against 60s)
+    const ageNote = conflictRes.byGroup.caching.find((f) => f.ruleId.startsWith('http-interplay-age-'));
+    assert.ok(ageNote);
+    assert.equal(ageNote.ruleId, 'http-interplay-age-remaining');
+    assert.match(ageNote.message, /58 minutes and 20 seconds/);
+
+    // Emits conflicting duplicate warning across multiple Cache-Control headers
+    const dupWarn = conflictRes.byGroup.caching.find((f) => f.ruleId === 'http-interplay-cc-conflicting-duplicate');
+    assert.ok(dupWarn);
+    assert.equal(dupWarn.severity, 'warning');
+    assert.match(dupWarn.message, /max-age/);
+
+    // Numerically identical values across headers do not trigger a conflict warning
+    const identicalRes = analyzeResponseInterplay(parseRawHttpHeaders([
+      'Cache-Control: max-age=060',
+      'Cache-Control: max-age=60',
+    ].join('\n')).entries);
+    assert.ok(!identicalRes.byGroup.caching.some((f) => f.ruleId === 'http-interplay-cc-conflicting-duplicate'));
+  });
+
+  it('guards prototype-chain keys in canonicalHeaderName and classifyHeaderGroup', async () => {
+    const { canonicalHeaderName, classifyHeaderGroup } = await import('./lib/http-parser.mjs');
+    for (const [key, expectedCanonical] of [
+      ['__proto__', '__proto__'],
+      ['constructor', 'Constructor'],
+      ['toString', 'Tostring'],
+      ['hasOwnProperty', 'Hasownproperty'],
+    ]) {
+      assert.equal(canonicalHeaderName(key), expectedCanonical);
+      assert.equal(classifyHeaderGroup(key), 'other');
+    }
+  });
+});
+
 
 

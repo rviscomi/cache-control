@@ -118,13 +118,57 @@ describe("worker/meta", () => {
     assert.equal(analyzed.tokens[0].body, undefined);
     assert.ok(analyzed.tokens[0].detail);
   });
+
+  it("includes permissions-policy and referrer-policy defaults and guards prototype lookups", () => {
+    assert.equal(
+      HEADER_DEFAULTS["permissions-policy"],
+      "camera=(), microphone=(), geolocation=(self)"
+    );
+    assert.equal(
+      HEADER_DEFAULTS["referrer-policy"],
+      "strict-origin-when-cross-origin"
+    );
+
+    assert.equal(resolveHeaderName("constructor"), "constructor");
+    assert.equal(resolveHeaderName("toString"), "tostring");
+    const protoMeta = buildMetaForHeader("", "toString");
+    assert.equal(protoMeta.title, "Tostring");
+    assert.equal(protoMeta.pageUrl, `${ORIGIN}/?h=tostring&v=`);
+
+    const ppMeta = buildMetaForHeader(HEADER_DEFAULTS["permissions-policy"], "permissions-policy");
+    assert.equal(ppMeta.title, "Permissions-Policy: camera=(), microphone=(), geolocation=(self)");
+    assert.equal(
+      ppMeta.pageUrl,
+      `${ORIGIN}/?h=permissions-policy&v=${encodeURIComponent(HEADER_DEFAULTS["permissions-policy"])}`
+    );
+
+    const rpMeta = buildMetaForHeader(HEADER_DEFAULTS["referrer-policy"], "referrer-policy");
+    assert.equal(rpMeta.title, "Referrer-Policy: strict-origin-when-cross-origin");
+  });
+
+  it("routes surrogate-control and CDN cache-control headers with cdn scope options", () => {
+    const metaSrc = readFileSync(join(__dirname, "meta.mjs"), "utf8");
+    assert.match(metaSrc, /lower === "surrogate-control"/);
+    assert.match(metaSrc, /scope:\s*lower === "cache-control" \? "all" : "cdn"/);
+    assert.match(metaSrc, /parseHeader\(safeValue,\s*ccOptions\)/);
+    assert.match(metaSrc, /markDiagnostics\(tokens,\s*ccOptions\)/);
+    assert.match(metaSrc, /synthesize\(tokens,\s*ccOptions\)/);
+
+    const analyzed = analyzeForMeta("max-age=3600", "surrogate-control");
+    assert.equal(analyzed.canonical, "Surrogate-Control");
+    assert.ok(analyzed.tokens.length >= 1);
+  });
 });
 
 describe("lib/redact edge cases", () => {
-  it("redacts quoted Set-Cookie values containing semicolons and leading semicolons", () => {
-    const quoted = redactSetCookieHeader('sid="abc;def123456789"; Secure');
-    assert.equal(quoted.redacted, true);
-    assert.equal(quoted.value, "sid=<redacted>; Secure");
+  it("splits Set-Cookie unconditionally on literal semicolons per RFC 6265bis", () => {
+    const strayQuote = redactSetCookieHeader('sid=a"b1234567890; Path=/; Secure');
+    assert.equal(strayQuote.redacted, true);
+    assert.equal(strayQuote.value, "sid=<redacted>; Path=/; Secure");
+
+    const quotedSemi = redactSetCookieHeader('sid="abc;def123456789"; Secure');
+    assert.equal(quotedSemi.redacted, true);
+    assert.equal(quotedSemi.value, 'sid=<redacted>;def123456789"; Secure');
 
     const leading = redactSetCookieHeader("; session=9f86d081884c7d659a2feaa0c55ad015; Path=/");
     assert.equal(leading.redacted, true);
@@ -179,7 +223,7 @@ describe("lib/redact edge cases", () => {
       redacted: false,
     });
     assert.deepEqual(redactCookieRequestHeader('sid="abc;def123456789"; theme=dark'), {
-      value: "sid=<redacted>; theme=dark",
+      value: 'sid=<redacted>;def123456789"; theme=dark',
       redacted: true,
     });
   });
@@ -195,7 +239,32 @@ describe("worker/og and worker/index invariants", () => {
     assert.equal((ogSrc.match(/isWarningToken\(/g) || []).length >= 3, true);
   });
 
-  it("worker/index.js enforces canonical redirects, security headers, path precedence, and safe /og.png", () => {
+  it("worker/og.js guards bracket collisions with backward pass, shrinking, dot clearance, and wrapped fallback", () => {
+    const ogSrc = readFileSync(join(__dirname, "og.js"), "utf8");
+    assert.match(ogSrc, /const BRACKET_MIN_COL_WIDTH = 200;/);
+    assert.match(ogSrc, /const maxAllowedColWidth =/);
+    assert.match(ogSrc, /if \(colWidth < BRACKET_MIN_COL_WIDTH\)/);
+    assert.match(ogSrc, /last\.left = STAGE_WIDTH - last\.width;/);
+    assert.match(ogSrc, /const maxLeft = next\.left - curr\.width - BRACKET_COL_GAP;/);
+    assert.match(ogSrc, /otherDotX >= col\.left - BRACKET_DOT_CLEARANCE/);
+    assert.match(ogSrc, /const bracketPlate = useBrackets \? buildBracketPlate\(segments, tokens, synthesis\) : null;/);
+    assert.match(ogSrc, /const content = bracketPlate \|\| buildWrappedPlate\(tokens, synthesis, sep, timelineOptions\);/);
+  });
+
+  it("worker/og.js renders all timeline tracks with scope labels and proportional segment alignment", () => {
+    const ogSrc = readFileSync(join(__dirname, "og.js"), "utf8");
+    assert.match(ogSrc, /function buildTimelineBar\(tokens, options = \{\}\)/);
+    assert.match(ogSrc, /const tracks = buildTimelineTracks\(tokens, options\);/);
+    assert.match(ogSrc, /\.\.\.tracks\.map\(\(track\) =>/);
+    assert.match(ogSrc, /const showScopeLabels = isDual \|\| options\.scope === "cdn";/);
+    assert.match(ogSrc, /showScopeLabels && track\.scope/);
+    assert.match(ogSrc, /flexGrow:\s*Math\.max\(1,\s*seg\.widthPct \|\| 0\)/);
+    assert.doesNotMatch(ogSrc, /justifyContent:\s*"space-between",\s*width:\s*barWidth/);
+    assert.match(ogSrc, /lower === "surrogate-control"/);
+    assert.match(ogSrc, /scope:\s*lower === "cache-control" \? "all" : "cdn"/);
+  });
+
+  it("worker/index.js enforces canonical redirects, security headers, path precedence, Object.hasOwn guards, and safe /og.png", () => {
     const workerSrc = readFileSync(join(__dirname, "index.js"), "utf8");
     assert.match(workerSrc, /url\.pathname\.replace\(\/\\\/\+\$\/, ""\)\.toLowerCase\(\)/);
     assert.match(workerSrc, /status: 301/);
@@ -205,5 +274,8 @@ describe("worker/og and worker/index invariants", () => {
     assert.match(workerSrc, /const headerName = pathHeader \|\| paramHeader \|\| "cache-control"/);
     assert.match(workerSrc, /status: 400/);
     assert.match(workerSrc, /redactHeaderValue\(/);
+    assert.match(workerSrc, /Object\.hasOwn\(PATH_TO_HEADER,\s*normPath\)/);
+    assert.equal((workerSrc.match(/Object\.hasOwn\(HEADER_DEFAULTS,\s*headerName\)/g) || []).length, 2);
+    assert.doesNotMatch(workerSrc, /HEADER_DEFAULTS\[headerName\] \|\| DEFAULT_HEADER/);
   });
 });
