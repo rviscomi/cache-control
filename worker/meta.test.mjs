@@ -1,8 +1,5 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { dirname, join } from "node:path";
 import {
   ORIGIN,
   MAX_HEADER_INPUT_LEN,
@@ -12,6 +9,8 @@ import {
   analyzeForMeta,
   buildMetaForHeader,
 } from "./meta.mjs";
+import { buildOgTree, buildTimelineBar } from "./og-layout.mjs";
+import { createWorkerHandler } from "./router.mjs";
 import {
   looksLikeSecret,
   redactSetCookieHeader,
@@ -19,8 +18,6 @@ import {
   redactHeaderValue,
   redactHeaderEntries,
 } from "../lib/redact.mjs";
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
 
 describe("worker/meta", () => {
   it("clamps and trims raw header input", () => {
@@ -228,57 +225,146 @@ describe("lib/redact edge cases", () => {
   });
 });
 
-describe("worker/og and worker/index invariants", () => {
-  it("worker/og.js reads token.detail fallback and diagnostic error/warning flags", () => {
-    const ogSrc = readFileSync(join(__dirname, "og.js"), "utf8");
-    assert.match(ogSrc, /col\.token\.body \|\| col\.token\.detail \|\| ""/);
-    assert.match(ogSrc, /tok\.diagnostic === "error"/);
-    assert.match(ogSrc, /tok\.diagnostic === "warning"/);
-    assert.equal((ogSrc.match(/isErrorToken\(/g) || []).length >= 3, true);
-    assert.equal((ogSrc.match(/isWarningToken\(/g) || []).length >= 3, true);
+function collectText(node) {
+  if (node == null || node === false) return "";
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(collectText).join(" ");
+  if (typeof node === "object" && node.props) return collectText(node.props.children);
+  return "";
+}
+
+describe("worker/og-layout behavioral tests", () => {
+  it("selects bracket layout for short headers and falls back to wrapped layout for long headers", () => {
+    const shortCard = buildOgTree("public, max-age=3600", "cache-control");
+    assert.equal(shortCard.layout, "brackets");
+    assert.equal(shortCard.canonical, "Cache-Control");
+    assert.match(collectText(shortCard.tree), /Cache-Control/);
+    assert.match(collectText(shortCard.tree), /headers\.rviscomi\.dev/);
+
+    const longCard = buildOgTree(
+      "default-src 'self'; script-src 'self' 'report-sample'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+      "csp"
+    );
+    assert.equal(longCard.layout, "wrapped");
+    assert.equal(longCard.canonical, "Content-Security-Policy");
+    assert.match(collectText(longCard.tree), /default-src 'self'/);
   });
 
-  it("worker/og.js guards bracket collisions with backward pass, shrinking, dot clearance, and wrapped fallback", () => {
-    const ogSrc = readFileSync(join(__dirname, "og.js"), "utf8");
-    assert.match(ogSrc, /const BRACKET_MIN_COL_WIDTH = 200;/);
-    assert.match(ogSrc, /const maxAllowedColWidth =/);
-    assert.match(ogSrc, /if \(colWidth < BRACKET_MIN_COL_WIDTH\)/);
-    assert.match(ogSrc, /last\.left = STAGE_WIDTH - last\.width;/);
-    assert.match(ogSrc, /const maxLeft = next\.left - curr\.width - BRACKET_COL_GAP;/);
-    assert.match(ogSrc, /otherDotX >= col\.left - BRACKET_DOT_CLEARANCE/);
-    assert.match(ogSrc, /const bracketPlate = useBrackets \? buildBracketPlate\(segments, tokens, synthesis\) : null;/);
-    assert.match(ogSrc, /const content = bracketPlate \|\| buildWrappedPlate\(tokens, synthesis, sep, timelineOptions\);/);
+  it("renders Set-Cookie token details in bracket mode and redacts secrets", () => {
+    const res = buildOgTree("sid=supersecretjwt1234567890; Secure; HttpOnly", "set-cookie");
+    const text = collectText(res.tree);
+    assert.doesNotMatch(text, /supersecretjwt1234567890/);
+    assert.match(text, /<redacted>/);
+    assert.match(text, /HTTPS only|JavaScript/i);
   });
 
-  it("worker/og.js renders all timeline tracks with scope labels and proportional segment alignment", () => {
-    const ogSrc = readFileSync(join(__dirname, "og.js"), "utf8");
-    assert.match(ogSrc, /function buildTimelineBar\(tokens, options = \{\}\)/);
-    assert.match(ogSrc, /const tracks = buildTimelineTracks\(tokens, options\);/);
-    assert.match(ogSrc, /\.\.\.tracks\.map\(\(track\) =>/);
-    assert.match(ogSrc, /const showScopeLabels = isDual \|\| options\.scope === "cdn";/);
-    assert.match(ogSrc, /showScopeLabels && track\.scope/);
-    assert.match(ogSrc, /flexGrow:\s*Math\.max\(1,\s*seg\.widthPct \|\| 0\)/);
-    assert.doesNotMatch(ogSrc, /justifyContent:\s*"space-between",\s*width:\s*barWidth/);
-    const surrogateRes = analyzeForMeta("max-age=600", "surrogate-control");
-    assert.deepEqual(surrogateRes.timelineOptions, { scope: "cdn", headerName: "surrogate-control" });
-    assert.equal(surrogateRes.delimiter, ", ");
-    const cspRes = analyzeForMeta("default-src 'self'", "csp");
-    assert.equal(cspRes.delimiter, "; ");
-    assert.equal(cspRes.timelineOptions, null);
+  it("renders CDN-scoped timeline tracks for surrogate-control and dual tracks for s-maxage", () => {
+    const surrogate = analyzeForMeta("max-age=600", "surrogate-control");
+    const cdnBar = buildTimelineBar(surrogate.tokens, surrogate.timelineOptions);
+    assert.ok(cdnBar);
+    assert.equal(cdnBar.isDual, false);
+    assert.match(collectText(cdnBar.element), /CDN/);
+
+    const dual = analyzeForMeta("public, max-age=60, s-maxage=3600", "cache-control");
+    const dualBar = buildTimelineBar(dual.tokens, dual.timelineOptions);
+    assert.ok(dualBar);
+    assert.equal(dualBar.isDual, true);
+    const dualText = collectText(dualBar.element);
+    assert.match(dualText, /Browser/);
+    assert.match(dualText, /CDN/);
+  });
+});
+
+describe("worker/router behavioral tests", () => {
+  function makeTestHarness() {
+    const cacheStore = new Map();
+    const assetRequests = [];
+    const ogCalls = [];
+    const rewrittenMetas = [];
+
+    const handler = createWorkerHandler({
+      fetchAsset: async (req) => {
+        assetRequests.push(new URL(req.url).pathname);
+        if (new URL(req.url).pathname === "/og-image.png") {
+          return new Response(new Uint8Array([137, 80, 78, 71]), {
+            status: 200,
+            headers: { "Content-Type": "image/png" },
+          });
+        }
+        return new Response("<html><title>Default</title></html>", {
+          status: 200,
+          headers: { "Content-Type": "text/html; charset=utf-8" },
+        });
+      },
+      renderOgPng: async (value, headerName) => {
+        ogCalls.push({ value, headerName });
+        return new Uint8Array([137, 80, 78, 71, 1]);
+      },
+      rewriteHtml: (res, meta) => {
+        rewrittenMetas.push(meta);
+        return new Response(`<html><title>${meta.title}</title></html>`, {
+          status: res.status,
+          headers: res.headers,
+        });
+      },
+      cache: {
+        match: async (key) => cacheStore.get(key.url)?.clone(),
+        put: async (key, res) => { cacheStore.set(key.url, res.clone()); },
+      },
+    });
+
+    return { handler, cacheStore, assetRequests, ogCalls, rewrittenMetas };
+  }
+
+  it("enforces 301 canonical lowercase/no-trailing-slash redirects with security headers", async () => {
+    const { handler } = makeTestHarness();
+    const res = await handler(new Request(`${ORIGIN}/CSP/?v=default-src%20%27self%27`));
+    assert.equal(res.status, 301);
+    assert.equal(res.headers.get("Location"), `${ORIGIN}/csp?v=default-src%20%27self%27`);
+    assert.equal(res.headers.get("X-Content-Type-Options"), "nosniff");
+    assert.equal(res.headers.get("X-Frame-Options"), "DENY");
   });
 
-  it("worker/index.js enforces canonical redirects, security headers, path precedence, Object.hasOwn guards, and safe /og.png", () => {
-    const workerSrc = readFileSync(join(__dirname, "index.js"), "utf8");
-    assert.match(workerSrc, /url\.pathname\.replace\(\/\\\/\+\$\/, ""\)\.toLowerCase\(\)/);
-    assert.match(workerSrc, /status: 301/);
-    assert.match(workerSrc, /X-Content-Type-Options.*nosniff/);
-    assert.match(workerSrc, /Referrer-Policy.*strict-origin-when-cross-origin/);
-    assert.match(workerSrc, /X-Frame-Options.*DENY/);
-    assert.match(workerSrc, /const headerName = pathHeader \|\| paramHeader \|\| "cache-control"/);
-    assert.match(workerSrc, /status: 400/);
-    assert.match(workerSrc, /redactHeaderValue\(/);
-    assert.match(workerSrc, /Object\.hasOwn\(PATH_TO_HEADER,\s*normPath\)/);
-    assert.equal((workerSrc.match(/Object\.hasOwn\(HEADER_DEFAULTS,\s*headerName\)/g) || []).length, 2);
-    assert.doesNotMatch(workerSrc, /HEADER_DEFAULTS\[headerName\] \|\| DEFAULT_HEADER/);
+  it("rejects non-GET/HEAD on /og.png with 405 and invalid header names with 400", async () => {
+    const { handler } = makeTestHarness();
+    const postRes = await handler(new Request(`${ORIGIN}/og.png`, { method: "POST" }));
+    assert.equal(postRes.status, 405);
+    assert.equal(postRes.headers.get("X-Content-Type-Options"), "nosniff");
+
+    const badHeaderRes = await handler(new Request(`${ORIGIN}/og.png?h=bad%20header&v=1`));
+    assert.equal(badHeaderRes.status, 400);
+    assert.equal(badHeaderRes.headers.get("X-Frame-Options"), "DENY");
+  });
+
+  it("redacts /og.png values before caching and serves static og-image.png for default Cache-Control", async () => {
+    const { handler, cacheStore, assetRequests, ogCalls } = makeTestHarness();
+
+    const staticRes = await handler(new Request(`${ORIGIN}/og.png`));
+    assert.equal(staticRes.status, 200);
+    assert.deepEqual(assetRequests, ["/og-image.png"]);
+    assert.equal(ogCalls.length, 0);
+
+    const secretUrl = `${ORIGIN}/og.png?h=set-cookie&v=${encodeURIComponent("__Host-sid=eyJhbGciOiJIUzI1NiJ9.secret123; Secure")}`;
+    const first = await handler(new Request(secretUrl));
+    assert.equal(first.status, 200);
+    assert.equal(ogCalls.length, 1);
+    assert.match(ogCalls[0].value, /<redacted>/);
+    const cacheKeys = [...cacheStore.keys()];
+    assert.equal(cacheKeys.length, 1);
+    assert.doesNotMatch(cacheKeys[0], /secret123/);
+
+    // Second request hits cache
+    const second = await handler(new Request(secretUrl));
+    assert.equal(second.status, 200);
+    assert.equal(ogCalls.length, 1);
+  });
+
+  it("gives path route precedence over ?h= and rewrites HTML meta with security headers", async () => {
+    const { handler, rewrittenMetas } = makeTestHarness();
+    const res = await handler(new Request(`${ORIGIN}/hsts?h=csp`));
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("Referrer-Policy"), "strict-origin-when-cross-origin");
+    assert.equal(rewrittenMetas.length, 1);
+    assert.match(rewrittenMetas[0].title, /^Strict-Transport-Security:/);
   });
 });
