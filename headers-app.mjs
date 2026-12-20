@@ -540,13 +540,6 @@ function renderPresetsForHeader(entry) {
     randomBtnEl.hidden = true;
 
     const frag = document.createDocumentFragment();
-    const editBtn = document.createElement('button');
-    editBtn.type = 'button';
-    editBtn.className = 'preset-btn';
-    editBtn.dataset.switchAction = 'open-raw';
-    editBtn.textContent = 'Edit raw block';
-    frag.append(editBtn);
-
     const exitBtn = document.createElement('button');
     exitBtn.type = 'button';
     exitBtn.className = 'preset-btn';
@@ -2393,10 +2386,6 @@ presetsEl.addEventListener('click', (e) => {
   }
   if (btn.dataset.switchAction === 'multi-sample') {
     loadRawBlock(SAMPLE_MULTI_RESPONSE, { syncUrl: true, historyMode: 'push' });
-    return;
-  }
-  if (btn.dataset.switchAction === 'open-raw') {
-    openRawDialog();
     return;
   }
   if (btn.dataset.switchAction === 'exit-multi') {
