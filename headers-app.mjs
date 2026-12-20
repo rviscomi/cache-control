@@ -1613,7 +1613,7 @@ function layoutDiagram() {
   });
 
   const placements = spans.map((s) => {
-    const preferLeft = s.x1 - s.x0 > s.colWidth ? s.mid - 16 : s.x0;
+    const preferLeft = s.mid - s.colWidth / 2;
     return { ...s, left: Math.max(0, Math.min(shellWidth - s.colWidth, preferLeft)) };
   });
 

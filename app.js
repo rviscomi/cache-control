@@ -2237,8 +2237,8 @@
 
     // Compute collision-free left positions for annotation blocks, anchored near their token's bracket
     const placements = spans.map((s) => {
-      // Align left edge of annotation near token start (like comp-2) or centered on midpoint for wide tokens
-      const preferLeft = s.x1 - s.x0 > s.colWidth ? s.mid - 16 : s.x0;
+      // Center each annotation block under its token's bracket midpoint
+      const preferLeft = s.mid - s.colWidth / 2;
       return {
         ...s,
         left: Math.max(0, Math.min(shellWidth - s.colWidth, preferLeft)),
