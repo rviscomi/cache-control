@@ -51,7 +51,7 @@
             </svg>
             <span class="btn-label" id="raw-btn-label">Paste headers</span>
           </button>
-          <button type="button" id="key-btn" class="text-action text-action-ghost" popovertarget="color-key" title="Color key">
+          <button type="button" id="key-btn" class="text-action text-action-ghost" popovertarget="color-key" aria-expanded="false" title="Color key">
             <svg class="btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="3.25" cy="4.25" r="1.25" fill="currentColor" stroke="none"/>
               <line x1="7" y1="4.25" x2="13.5" y2="4.25"/>
@@ -75,7 +75,7 @@
             </svg>
             <span class="btn-label">Copy link</span>
           </button>
-          <span class="copy-tip" role="status"></span>
+          <span class="copy-tip" aria-hidden="true"></span>
         </span>
       </div>
     </header>
@@ -85,7 +85,7 @@
            Chrome 159 leaves <a href> children as role="link" inside role="menu".
            See https://github.com/GoogleChrome/modern-web-guidance-src/issues/3873 -->
       <nav class="switcher-menu" aria-label="Switch HTTP header">
-        <a href="/cache-control" class="switcher-item" data-switch-header="cache-control">
+        <a href="/cache-control" class="switcher-item" data-switch-header="cache-control" aria-current="page">
           <span class="switcher-name">Cache-Control</span>
           <span class="switcher-desc">RFC 9111 caching</span>
         </a>
@@ -119,6 +119,7 @@
 
     <div id="color-key" popover="auto" class="color-key">
       <h2 class="visually-hidden">Color and symbol key</h2>
+      <p class="key-family" id="color-key-family">Cache-Control</p>
       <dl class="key-list" id="key-roles-list">
         <div class="key-row" data-role="scope">
           <dt><span class="key-dot" aria-hidden="true"></span>Scope</dt>
@@ -273,7 +274,7 @@
               <circle cx="10.5" cy="10.5" r="0.9"/>
             </g>
           </svg>
-          <span>Random</span>
+          <span>Random<span class="visually-hidden"> example</span></span>
         </button>
       </div>
       <p class="byline">Powered by <a href="https://rviscomi.github.io/capo.js/" rel="noopener">Capo</a> · Built by <a href="https://rviscomi.dev" rel="noopener">Rick Viscomi</a></p>
@@ -283,8 +284,12 @@
   <dialog id="raw-dialog" class="raw-dialog" closedby="any" aria-labelledby="raw-dialog-title">
     <form method="dialog" class="raw-dialog-form" id="raw-dialog-form">
       <div class="raw-dialog-head">
-        <h2 id="raw-dialog-title" class="raw-dialog-title">Paste HTTP response headers</h2>
-        <button type="button" id="raw-dialog-close" class="raw-dialog-close" aria-label="Close">×</button>
+        <h1 id="raw-dialog-title" class="raw-dialog-title">Paste HTTP response headers</h1>
+        <button type="button" id="raw-dialog-close" class="raw-dialog-close" aria-label="Close">
+          <svg class="raw-dialog-close-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 4l8 8M12 4l-8 8"/>
+          </svg>
+        </button>
       </div>
       <p id="raw-dialog-hint" class="raw-dialog-hint">Paste output from <code>curl -I</code> or DevTools. Related headers are grouped automatically to surface cross-header interplay.</p>
       <label for="raw-dialog-input" class="visually-hidden">HTTP response headers</label>
@@ -300,9 +305,9 @@
       ></textarea>
       <p id="raw-dialog-error" class="raw-dialog-error" role="alert" hidden></p>
       <div class="raw-dialog-actions">
-        <button type="button" id="raw-dialog-sample" class="preset-btn">Load example</button>
+        <button type="button" id="raw-dialog-sample" class="text-action text-action-ghost">Load example</button>
         <div class="raw-dialog-right">
-          <button type="button" id="raw-dialog-cancel" class="text-action">Cancel</button>
+          <button type="button" id="raw-dialog-cancel" class="text-action raw-dialog-cancel">Cancel</button>
           <button type="submit" class="text-action raw-dialog-submit">Inspect headers</button>
         </div>
       </div>

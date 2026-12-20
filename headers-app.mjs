@@ -63,6 +63,7 @@ const headerSwitcherEl = document.getElementById('header-switcher');
 const headerSwitcherMenuEl = headerSwitcherEl?.querySelector('.switcher-menu');
 const keyBtnEl = document.getElementById('key-btn');
 const colorKeyEl = document.getElementById('color-key');
+const colorKeyFamilyEl = document.getElementById('color-key-family');
 const rawBtnEl = document.getElementById('raw-btn');
 const rawBtnLabelEl = document.getElementById('raw-btn-label');
 const keyRolesListEl = document.getElementById('key-roles-list');
@@ -93,10 +94,12 @@ const diceIconEl = randomBtnEl?.querySelector('.dice-icon');
 const dicePipsEl = diceIconEl?.querySelector('.dice-pips');
 
 const rawDialogEl = document.getElementById('raw-dialog');
+const rawDialogTitleEl = document.getElementById('raw-dialog-title');
 const rawDialogFormEl = document.getElementById('raw-dialog-form');
 const rawDialogInputEl = document.getElementById('raw-dialog-input');
 const rawDialogCloseEl = document.getElementById('raw-dialog-close');
 const rawDialogCancelEl = document.getElementById('raw-dialog-cancel');
+const rawDialogSubmitEl = rawDialogFormEl?.querySelector('button[type="submit"]');
 const rawDialogSampleEl = document.getElementById('raw-dialog-sample');
 const rawDialogErrorEl = document.getElementById('raw-dialog-error');
 const liveAnnouncerEl = document.getElementById('live-announcer');
@@ -358,7 +361,10 @@ function getEntrySeverity(entry) {
   return null;
 }
 
-function renderKeyRoles(roles) {
+function renderKeyRoles(roles, familyLabel = '') {
+  if (colorKeyFamilyEl && familyLabel) {
+    colorKeyFamilyEl.textContent = familyLabel;
+  }
   const frag = document.createDocumentFragment();
   for (const item of roles) {
     const row = document.createElement('div');
@@ -615,10 +621,23 @@ function renderGroupFilters(interplay, populatedGroups) {
   }
 
   syncGroupFiltersEdgeFades();
+}
+
+function scrollActiveGroupFilterIntoView() {
   const activeFilterEl = document.getElementById(`group-filter-${state.activeGroup}`);
-  if (activeFilterEl && typeof activeFilterEl.scrollIntoView === 'function') {
-    activeFilterEl.scrollIntoView({ block: 'nearest', inline: 'nearest', container: 'nearest' });
+  if (!activeFilterEl || !groupFiltersEl) return;
+  const containerRect = groupFiltersEl.getBoundingClientRect();
+  const itemRect = activeFilterEl.getBoundingClientRect();
+  const pad = 12;
+  if (itemRect.left < containerRect.left + pad) {
+    groupFiltersEl.scrollLeft -= (containerRect.left + pad) - itemRect.left;
+  } else if (itemRect.right > containerRect.right - pad) {
+    groupFiltersEl.scrollLeft += itemRect.right - (containerRect.right - pad);
   }
+}
+
+function formatNotePrefix(noteText) {
+  return /^(?:note|conflict):/i.test(noteText) ? noteText : `Note: ${noteText}`;
 }
 
 function appendDiagnosticSrSuffix(el, diagKind) {
@@ -650,12 +669,21 @@ function setTitleWithDiagnosticPrefix(titleEl, titleText, diagKind) {
 
 function renderPlateBody(plateEl, entry, analysis) {
   const isCompact = analysis.tokens.length <= 1 && !analysis.timeline && !analysis.cookieMatrix;
-  plateEl.dataset.density = isCompact ? 'compact' : 'rich';
+  const nextDensity = isCompact ? 'compact' : 'rich';
+  const valueEl = plateEl.querySelector('.plate-value');
+  const isEditing = Boolean(valueEl && document.activeElement === valueEl);
+  const currentDensity = plateEl.dataset.density;
+  if (currentDensity && currentDensity !== nextDensity && isEditing) {
+    plateEl.dataset.pendingDensity = nextDensity;
+  } else {
+    plateEl.dataset.density = nextDensity;
+    delete plateEl.dataset.pendingDensity;
+  }
 
   const bodyEl = plateEl.querySelector('.plate-body');
   if (!bodyEl) return;
 
-  const valueEl = plateEl.querySelector('.plate-value');
+  const wasDetailsOpen = Boolean(bodyEl.querySelector('.plate-details')?.open);
   const safeId = String(entry.id).replace(/[^A-Za-z0-9_-]/g, '-');
   const summaryId = `plate-${safeId}-summary`;
   const noteId = `plate-${safeId}-note`;
@@ -684,7 +712,6 @@ function renderPlateBody(plateEl, entry, analysis) {
       title.id = summaryId;
       const titleText = token.title || analysis.synthesis.summary || '';
       setTitleWithDiagnosticPrefix(title, titleText, diagKind);
-      appendDiagnosticSrSuffix(title, diagKind);
       describedBy.push(summaryId);
 
       const detailText = token.detail || token.body || '';
@@ -700,7 +727,7 @@ function renderPlateBody(plateEl, entry, analysis) {
         note.className = 'plate-note';
         note.id = noteId;
         const noteText = analysis.synthesis.note.trim();
-        renderRichText(note, /^note:/i.test(noteText) ? noteText : `Note: ${noteText}`, analysis.tokens, {
+        renderRichText(note, formatNotePrefix(noteText), analysis.tokens, {
           family: analysis.family,
           headerName: analysis.headerName,
         });
@@ -795,7 +822,7 @@ function renderPlateBody(plateEl, entry, analysis) {
       note.className = 'plate-note';
       note.id = noteId;
       const noteText = analysis.synthesis.note.trim();
-      renderRichText(note, /^note:/i.test(noteText) ? noteText : `Note: ${noteText}`, analysis.tokens, {
+      renderRichText(note, formatNotePrefix(noteText), analysis.tokens, {
         family: analysis.family,
         headerName: analysis.headerName,
       });
@@ -817,6 +844,7 @@ function renderPlateBody(plateEl, entry, analysis) {
   if (analysis.cookieMatrix && analysis.cookieMatrix.length > 0) {
     const details = document.createElement('details');
     details.className = 'plate-details';
+    details.open = wasDetailsOpen;
     const summary = document.createElement('summary');
     summary.className = 'plate-details-summary';
     const warnCount = analysis.cookieMatrix.filter((r) => r.tone === 'warn').length;
@@ -1081,18 +1109,48 @@ function renderResponseSheet() {
   responseGroupsEl.replaceChildren(frag);
 }
 
-function setPlateActiveIndex(plateEl, index) {
+function normalizeActiveIndices(input) {
+  if (input === null || input === undefined) return [];
+  if (Array.isArray(input)) {
+    return input.filter((v) => v !== null && v !== undefined && v !== '').map(String);
+  }
+  const str = String(input).trim();
+  return str ? str.split(/\s+/).filter(Boolean) : [];
+}
+
+function parseElementIndices(el) {
+  if (!el) return [];
+  const raw = el.dataset.indices || el.dataset.index;
+  if (!raw) return [];
+  return raw.split(/\s+/).filter(Boolean);
+}
+
+function elementMatchesActiveIndices(el, activeSet) {
+  if (!activeSet || activeSet.size === 0) return false;
+  return parseElementIndices(el).some((idx) => activeSet.has(idx));
+}
+
+function setPlateActiveIndex(plateEl, indices) {
   if (!plateEl) return;
-  if (index === null || index === undefined) {
+  const list = normalizeActiveIndices(indices);
+  if (list.length === 0) {
     delete plateEl.dataset.activeIndex;
   } else {
-    plateEl.dataset.activeIndex = String(index);
+    plateEl.dataset.activeIndex = list.join(' ');
   }
-  const idxStr = String(index);
-  plateEl.querySelectorAll('.token').forEach((el) => { el.dataset.active = String(el.dataset.index === idxStr); });
-  plateEl.querySelectorAll('.plate-annotation').forEach((el) => { el.dataset.active = String(el.dataset.index === idxStr); });
-  plateEl.querySelectorAll('.timeline-seg').forEach((el) => { el.dataset.active = String(el.dataset.index === idxStr); });
-  plateEl.querySelectorAll('.cookie-matrix-row').forEach((el) => { el.dataset.active = String(el.dataset.index === idxStr); });
+  const activeSet = new Set(list);
+  plateEl.querySelectorAll('.token').forEach((el) => {
+    el.dataset.active = String(elementMatchesActiveIndices(el, activeSet));
+  });
+  plateEl.querySelectorAll('.plate-annotation').forEach((el) => {
+    el.dataset.active = String(elementMatchesActiveIndices(el, activeSet));
+  });
+  plateEl.querySelectorAll('.timeline-seg').forEach((el) => {
+    el.dataset.active = String(elementMatchesActiveIndices(el, activeSet));
+  });
+  plateEl.querySelectorAll('.cookie-matrix-row').forEach((el) => {
+    el.dataset.active = String(elementMatchesActiveIndices(el, activeSet));
+  });
 }
 
 function highlightRelatedHeaders(headerNames) {
@@ -1204,9 +1262,13 @@ function buildTimelineFragment(tracks) {
       const li = document.createElement('li');
       li.className = 'timeline-seg';
       li.dataset.kind = seg.kind;
-      const tokenIdx = seg.index ?? seg.tokenIndex;
-      if (tokenIdx !== null && tokenIdx !== undefined) {
-        li.dataset.index = String(tokenIdx);
+      const fallbackIdx = seg.index ?? seg.tokenIndex;
+      const tokenIndices = Array.isArray(seg.indices) && seg.indices.length > 0
+        ? seg.indices.filter((idx) => idx !== null && idx !== undefined)
+        : (fallbackIdx !== null && fallbackIdx !== undefined ? [fallbackIdx] : []);
+      if (tokenIndices.length > 0) {
+        li.dataset.index = String(tokenIndices[0]);
+        li.dataset.indices = tokenIndices.join(' ');
       }
       li.style.flex = `${seg.weight.toFixed(2)} 1 0%`;
       li.style.setProperty('--seg-start', `${seg.startPct.toFixed(2)}%`);
@@ -1308,8 +1370,13 @@ function buildCookieMatrixFragment(rows) {
     if (row.role) {
       div.dataset.role = row.role;
     }
-    if (row.tokenIndex !== null && row.tokenIndex !== undefined) {
-      div.dataset.index = String(row.tokenIndex);
+    const fallbackIdx = row.tokenIndex ?? row.index;
+    const tokenIndices = Array.isArray(row.indices) && row.indices.length > 0
+      ? row.indices.filter((idx) => idx !== null && idx !== undefined)
+      : (fallbackIdx !== null && fallbackIdx !== undefined ? [fallbackIdx] : []);
+    if (tokenIndices.length > 0) {
+      div.dataset.index = String(tokenIndices[0]);
+      div.dataset.indices = tokenIndices.join(' ');
     }
 
     const dt = document.createElement('dt');
@@ -1392,9 +1459,10 @@ function renderSynthesis(synthesis, { family = 'other', headerName = '', tokens 
   if (synthesis.bestFor) {
     synthesisUseEl.hidden = false;
     const text = synthesis.bestFor.trim();
-    synthesisUseEl.textContent = /^best for\b/i.test(text)
+    const formattedUse = /^best for\b/i.test(text)
       ? text
       : `Best for ${text.charAt(0).toLowerCase()}${text.slice(1)}`;
+    renderRichText(synthesisUseEl, formattedUse, tokens, { family, headerName });
     const useCite = createCitationEl(synthesis.bestForSource);
     if (useCite) {
       synthesisUseEl.append(useCite);
@@ -1408,7 +1476,7 @@ function renderSynthesis(synthesis, { family = 'other', headerName = '', tokens 
   if (synthesis.note) {
     synthesisNoteEl.hidden = false;
     const noteText = synthesis.note.trim();
-    const formatted = /^note:/i.test(noteText) ? noteText : `Note: ${noteText}`;
+    const formatted = formatNotePrefix(noteText);
     renderRichText(synthesisNoteEl, formatted, tokens, { family, headerName });
     if (synthesis.noteSource && !citedLabels.has(synthesis.noteSource.label)) {
       const noteCite = createCitationEl(synthesis.noteSource);
@@ -1484,8 +1552,10 @@ function layoutDiagram() {
     explainerEl.dataset.layout = 'ledger';
     delete diagramShellEl.dataset.positioned;
     diagramShellEl.style.height = '';
+    diagramShellEl.style.minHeight = '';
     diagramSvgEl.replaceChildren();
     headerEditorEl.style.removeProperty('--text-fit-scale');
+    syncObservedAnnotationHeights([]);
     return;
   }
 
@@ -1521,20 +1591,25 @@ function layoutDiagram() {
     explainerEl.dataset.layout = 'ledger';
     delete diagramShellEl.dataset.positioned;
     diagramShellEl.style.height = '';
+    diagramShellEl.style.minHeight = '';
     diagramSvgEl.replaceChildren();
     headerEditorEl.style.removeProperty('--text-fit-scale');
+    syncObservedAnnotationHeights([]);
     annotationEls.forEach((el) => {
       el.style.left = '';
       el.style.top = '';
       el.style.width = '';
     });
-    // Allow wrapping only for individual tokens wider than the editor content box
+    // Allow wrapping only for individual tokens wider than the editor content box.
+    // Measure each token's natural single-line width cleanly before enabling wrap.
     const inputStyle = getComputedStyle(headerInputEl);
     const padX = (parseFloat(inputStyle.paddingLeft) || 0) + (parseFloat(inputStyle.paddingRight) || 0);
     const maxTokenWidth = headerInputEl.clientWidth - padX - 4;
     if (maxTokenWidth > 0) {
+      tokenEls.forEach((el) => { el.style.whiteSpace = 'nowrap'; });
       const tokenWidths = tokenEls.map((el) => el.getBoundingClientRect().width);
       tokenEls.forEach((el, i) => {
+        el.style.whiteSpace = '';
         if (tokenWidths[i] > maxTokenWidth) {
           el.dataset.allowWrap = 'true';
         }
@@ -1582,6 +1657,7 @@ function layoutDiagram() {
   diagramSvgEl.replaceChildren();
 
   const dotYs = placements.map((_, i) => bracketY + baseStem + i * stepDelta);
+  const maxJogY = Math.min(dotYs[0], 54) - 2;
   placements.forEach((p, i) => {
     const annEl = annotationEls[i];
     annEl.style.width = `${p.colWidth}px`;
@@ -1618,7 +1694,8 @@ function layoutDiagram() {
 
     const stemPath = document.createElementNS(svgNS, 'path');
     if (Math.abs(midX - ax) > 1.5) {
-      const jogY = Math.round(bracketY + (dotY - bracketY) * 0.45) + 0.5;
+      const rawJogY = Math.round(bracketY + (dotY - bracketY) * 0.32);
+      const jogY = Math.min(maxJogY, rawJogY) + 0.5;
       stemPath.setAttribute('d', `M ${midX} ${by} L ${midX} ${jogY} L ${ax} ${jogY} L ${ax} ${dotY}`);
     } else {
       stemPath.setAttribute('d', `M ${midX} ${by} L ${midX} ${dotY}`);
@@ -1639,7 +1716,9 @@ function layoutDiagram() {
 
   const finalHeight = Math.max(210, Math.ceil(maxBottom));
   diagramSvgEl.setAttribute('height', String(finalHeight));
-  diagramShellEl.style.height = `${finalHeight}px`;
+  diagramShellEl.style.height = '';
+  diagramShellEl.style.minHeight = `${finalHeight}px`;
+  syncObservedAnnotationHeights(annotationEls);
 }
 
 function scheduleLayout() {
@@ -1650,18 +1729,29 @@ function scheduleLayout() {
   });
 }
 
-function setActiveIndex(index) {
-  if (index === null || index === undefined) {
+function setActiveIndex(indices) {
+  const list = normalizeActiveIndices(indices);
+  if (list.length === 0) {
     delete explainerEl.dataset.activeIndex;
   } else {
-    explainerEl.dataset.activeIndex = String(index);
+    explainerEl.dataset.activeIndex = list.join(' ');
   }
-  const idxStr = String(index);
-  headerInputEl.querySelectorAll('.token').forEach((el) => { el.dataset.active = String(el.dataset.index === idxStr); });
-  annotationsEl.querySelectorAll('.annotation').forEach((el) => { el.dataset.active = String(el.dataset.index === idxStr); });
-  diagramSvgEl.querySelectorAll('.bracket-group').forEach((el) => { el.dataset.active = String(el.dataset.index === idxStr); });
-  timelineEl.querySelectorAll('.timeline-seg').forEach((el) => { el.dataset.active = String(el.dataset.index === idxStr); });
-  cookieMatrixListEl.querySelectorAll('.cookie-matrix-row').forEach((el) => { el.dataset.active = String(el.dataset.index === idxStr); });
+  const activeSet = new Set(list);
+  headerInputEl.querySelectorAll('.token').forEach((el) => {
+    el.dataset.active = String(elementMatchesActiveIndices(el, activeSet));
+  });
+  annotationsEl.querySelectorAll('.annotation').forEach((el) => {
+    el.dataset.active = String(elementMatchesActiveIndices(el, activeSet));
+  });
+  diagramSvgEl.querySelectorAll('.bracket-group').forEach((el) => {
+    el.dataset.active = String(elementMatchesActiveIndices(el, activeSet));
+  });
+  timelineEl.querySelectorAll('.timeline-seg').forEach((el) => {
+    el.dataset.active = String(elementMatchesActiveIndices(el, activeSet));
+  });
+  cookieMatrixListEl.querySelectorAll('.cookie-matrix-row').forEach((el) => {
+    el.dataset.active = String(elementMatchesActiveIndices(el, activeSet));
+  });
 }
 
 function buildShareUrl() {
@@ -1790,13 +1880,15 @@ function renderActive({
   renderResponseSheet();
 
   const analysis = analyzeEntry(entry);
-  renderKeyRoles(analysis.roles);
+  renderKeyRoles(analysis.roles, entry.canonicalName);
   renderPresetsForHeader(entry);
 
   if (isMulti) {
     if (shouldSync) syncUrl({ immediate: immediateUrl, historyMode });
     return;
   }
+
+  delete explainerEl.dataset.activeIndex;
 
   const savedSel = preserveSelection && document.activeElement === headerInputEl
     ? getSelectionOffsets(headerInputEl)
@@ -1937,8 +2029,18 @@ async function closeTopLayer(dialog) {
 function openRawDialog() {
   clearRawDialogError();
   rawDialogEl.removeAttribute('data-closing');
+  const isMulti = state.mode === 'multi';
+  if (rawDialogTitleEl) {
+    rawDialogTitleEl.textContent = isMulti ? 'Edit raw HTTP headers' : 'Paste HTTP response headers';
+  }
+  if (rawDialogSubmitEl) {
+    rawDialogSubmitEl.textContent = isMulti ? 'Apply changes' : 'Inspect headers';
+  }
   rawDialogInputEl.value = serializeHttpHeaders(state.entries, state.statusLine);
   rawDialogEl.showModal();
+  if (!isMulti) {
+    rawDialogInputEl.select();
+  }
 }
 
 // TODO(baseline/anchor-positioning): Remove positionPopoverFallback() and toggle/resize positioning listeners.
@@ -1954,7 +2056,9 @@ function positionPopoverFallback(popover, trigger, { alignEnd = false, offset = 
   } else {
     top = Math.max(pad, Math.min(top, maxTop));
   }
-  let left = alignEnd ? tRect.right - pRect.width : tRect.left;
+  const isRtl = getComputedStyle(popover).direction === 'rtl';
+  const alignRight = isRtl ? !alignEnd : alignEnd;
+  let left = alignRight ? tRect.right - pRect.width : tRect.left;
   left = Math.max(pad, Math.min(left, window.innerWidth - pRect.width - pad));
   popover.style.top = `${Math.round(top)}px`;
   popover.style.left = `${Math.round(left)}px`;
@@ -1964,12 +2068,7 @@ function positionPopoverFallback(popover, trigger, { alignEnd = false, offset = 
 if (!supportsPositionArea) {
   headerSwitcherEl?.addEventListener('toggle', (e) => {
     if (e.newState === 'open') {
-      requestAnimationFrame(() => positionPopoverFallback(headerSwitcherEl, headerSwitcherBtnEl, { alignEnd: false, offset: 6 }));
-    }
-  });
-  colorKeyEl?.addEventListener('toggle', (e) => {
-    if (e.newState === 'open') {
-      requestAnimationFrame(() => positionPopoverFallback(colorKeyEl, keyBtnEl, { alignEnd: true, offset: 8 }));
+      positionPopoverFallback(headerSwitcherEl, headerSwitcherBtnEl, { alignEnd: false, offset: 6 });
     }
   });
   window.addEventListener('resize', () => {
@@ -1982,16 +2081,48 @@ if (!supportsPositionArea) {
   });
 }
 
+keyBtnEl?.setAttribute('aria-expanded', 'false');
+colorKeyEl?.addEventListener('toggle', (e) => {
+  const isOpen = e.newState === 'open';
+  keyBtnEl?.setAttribute('aria-expanded', String(isOpen));
+  if (isOpen) {
+    const entry = getActiveEntry();
+    if (entry) {
+      const analysis = analyzeEntry(entry);
+      renderKeyRoles(analysis.roles, entry.canonicalName);
+    }
+    if (!supportsPositionArea) {
+      positionPopoverFallback(colorKeyEl, keyBtnEl, { alignEnd: true, offset: 8 });
+    }
+  }
+});
+
 // Header switcher disclosure navigation popover
 let pointerOpeningSwitcher = false;
+let pointerOpeningSwitcherTimer = null;
 
 headerSwitcherBtnEl?.addEventListener('pointerdown', () => {
+  clearTimeout(pointerOpeningSwitcherTimer);
   pointerOpeningSwitcher = true;
+});
+
+window.addEventListener('pointerup', () => {
+  if (!pointerOpeningSwitcher) return;
+  clearTimeout(pointerOpeningSwitcherTimer);
+  pointerOpeningSwitcherTimer = setTimeout(() => {
+    pointerOpeningSwitcher = false;
+  }, 0);
+});
+
+window.addEventListener('pointercancel', () => {
+  clearTimeout(pointerOpeningSwitcherTimer);
+  pointerOpeningSwitcher = false;
 });
 
 headerSwitcherBtnEl?.addEventListener('keydown', (e) => {
   if (e.key !== 'ArrowDown') return;
   e.preventDefault();
+  clearTimeout(pointerOpeningSwitcherTimer);
   pointerOpeningSwitcher = false;
   if (headerSwitcherEl.matches(':popover-open')) {
     const first = headerSwitcherMenuEl?.querySelector('a[href], button:not(:disabled)');
@@ -2011,6 +2142,7 @@ headerSwitcherEl.addEventListener('toggle', (e) => {
         headerSwitcherMenuEl?.querySelector('a[href], button:not(:disabled)');
       targetItem?.focus();
     }
+    clearTimeout(pointerOpeningSwitcherTimer);
     pointerOpeningSwitcher = false;
   }
 });
@@ -2142,6 +2274,7 @@ rawDialogInputEl.addEventListener('input', () => {
   if (rawDialogInputEl.value.trim()) clearRawDialogError();
 });
 rawDialogInputEl.addEventListener('keydown', (e) => {
+  if (e.isComposing || e.keyCode === 229) return;
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
     e.preventDefault();
     rawDialogFormEl.requestSubmit();
@@ -2204,6 +2337,7 @@ function selectGroupFilter(groupId, { historyMode = 'push' } = {}) {
     state.activeEntryId = visibleEntries[0].id;
   }
   renderActive({ syncUrl: true, historyMode });
+  scrollActiveGroupFilterIntoView();
   if (groupId === 'all') {
     announce(`Showing all ${state.entries.length} headers.`);
   } else {
@@ -2223,6 +2357,8 @@ multiExitBtnEl?.addEventListener('click', () => {
   const active = getActiveEntry();
   const target = HEADER_DEFAULTS[active.name] ? active.name : 'cache-control';
   switchToSingleHeader(target, active.name === target ? active.value : HEADER_DEFAULTS[target], { historyMode: 'push' });
+  window.scrollTo({ top: 0, behavior: 'instant' });
+  headerSwitcherBtnEl?.focus({ preventScroll: true });
 });
 
 // Delegated interactions inside the vertical annotated response sheet
@@ -2232,6 +2368,8 @@ responseGroupsEl?.addEventListener('click', (e) => {
     const entry = state.entries.find((item) => item.id === focusBtn.dataset.focusEntry);
     if (entry) {
       switchToSingleHeader(entry.name, entry.value, { historyMode: 'push' });
+      window.scrollTo({ top: 0, behavior: 'instant' });
+      headerInputEl?.focus({ preventScroll: true });
     }
     return;
   }
@@ -2259,7 +2397,7 @@ responseGroupsEl?.addEventListener('focusin', (e) => {
     if (entry) {
       state.activeEntryId = entry.id;
       const analysis = analyzeEntry(entry);
-      renderKeyRoles(analysis.roles);
+      renderKeyRoles(analysis.roles, entry.canonicalName);
     }
     return;
   }
@@ -2274,9 +2412,15 @@ responseGroupsEl?.addEventListener('focusout', (e) => {
   const valueEl = e.target.closest('.plate-value[data-entry-id]');
   if (valueEl) {
     delete valueEl.dataset.pointerFocus;
+    const plateEl = valueEl.closest('.header-plate');
+    if (plateEl?.dataset.pendingDensity) {
+      plateEl.dataset.density = plateEl.dataset.pendingDensity;
+      delete plateEl.dataset.pendingDensity;
+    }
   }
   const noteEl = e.target.closest('.group-note[data-related-headers]');
   if (noteEl) {
+    if (e.relatedTarget && noteEl.contains(e.relatedTarget)) return;
     clearNoteHighlight();
   }
 });
@@ -2370,7 +2514,7 @@ responseGroupsEl?.addEventListener('pointerover', (e) => {
   }
   const item = e.target.closest('.plate-annotation[data-index], .timeline-seg[data-index], .cookie-matrix-row[data-index]');
   if (item) {
-    setPlateActiveIndex(item.closest('.header-plate'), Number(item.dataset.index));
+    setPlateActiveIndex(item.closest('.header-plate'), parseElementIndices(item));
   }
 });
 
@@ -2378,7 +2522,13 @@ responseGroupsEl?.addEventListener('pointerout', (e) => {
   if (e.pointerType === 'touch') return;
   const noteEl = e.target.closest('.group-note[data-related-headers]');
   if (noteEl && (!e.relatedTarget || !noteEl.contains(e.relatedTarget))) {
-    clearNoteHighlight();
+    const focusedNote = responseGroupsEl.querySelector('.group-note[data-related-headers]:focus-within');
+    if (focusedNote) {
+      const names = focusedNote.dataset.relatedHeaders.split(',').filter(Boolean);
+      highlightRelatedHeaders(names);
+    } else {
+      clearNoteHighlight();
+    }
     return;
   }
   const item = e.target.closest('.plate-annotation[data-index], .timeline-seg[data-index], .cookie-matrix-row[data-index]');
@@ -2403,6 +2553,8 @@ presetsEl.addEventListener('click', (e) => {
     const active = getActiveEntry();
     const target = HEADER_DEFAULTS[active.name] ? active.name : 'cache-control';
     switchToSingleHeader(target, active.name === target ? active.value : HEADER_DEFAULTS[target], { historyMode: 'push' });
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    headerSwitcherBtnEl?.focus({ preventScroll: true });
     return;
   }
   if (btn.dataset.value !== undefined) {
@@ -2641,21 +2793,28 @@ function reportCopy(button, ok, label = null) {
   button.removeAttribute('data-copied');
   button.removeAttribute('data-failed');
 
-  let message = ok ? (label || 'Copied') : 'Copy failed';
+  const baseMessage = ok ? (label || 'Copied') : 'Copy failed';
+  let message = baseMessage;
   if (message === lastCopyMessage) message += '\u200B';
   lastCopyMessage = message;
 
-  if (!wasShowing) {
-    tip.textContent = '';
-    void button.offsetWidth;
+  if (tip) {
+    if (!wasShowing) {
+      tip.textContent = '';
+      void button.offsetWidth;
+    }
+    requestAnimationFrame(() => { tip.textContent = baseMessage; });
   }
   button.setAttribute(ok ? 'data-copied' : 'data-failed', '');
-  requestAnimationFrame(() => { tip.textContent = message; });
+  const srMessage = ok
+    ? (label === 'Copied (redacted)' ? 'Link copied with sensitive values redacted.' : 'Link copied to clipboard.')
+    : 'Failed to copy link.';
+  announce(srMessage);
 
   copyTimers.set(button, setTimeout(() => {
     button.removeAttribute('data-copied');
     button.removeAttribute('data-failed');
-    tip.textContent = '';
+    if (tip) tip.textContent = '';
   }, 2200));
 }
 
@@ -2697,31 +2856,122 @@ if ('CommandEvent' in window) {
   });
 }
 
-// Delegated hover sync across annotations, timeline, and cookie matrix
-for (const container of [annotationsEl, timelineEl, cookieMatrixListEl]) {
+// Delegated bidirectional hover sync across header input, annotations, timeline, and cookie matrix
+let isDraggingHeaderSelection = false;
+let lastSyncPointerType = '';
+
+document.addEventListener('pointerdown', (e) => {
+  lastSyncPointerType = e.pointerType || '';
+}, true);
+
+headerInputEl.addEventListener('pointerdown', (e) => {
+  if (e.pointerType !== 'touch') {
+    isDraggingHeaderSelection = true;
+    setActiveIndex(null);
+  }
+});
+
+window.addEventListener('pointerup', () => {
+  isDraggingHeaderSelection = false;
+});
+
+window.addEventListener('pointercancel', () => {
+  isDraggingHeaderSelection = false;
+});
+
+for (const container of [headerInputEl, annotationsEl, timelineEl, cookieMatrixListEl]) {
   container.addEventListener('pointerover', (e) => {
     if (e.pointerType === 'touch') return;
-    const item = e.target.closest('[data-index]');
-    if (item) setActiveIndex(Number(item.dataset.index));
+    if (container === headerInputEl && (isDraggingHeaderSelection || (e.buttons & 1) !== 0)) return;
+    const item = e.target.closest('[data-index], [data-indices]');
+    if (item && container.contains(item)) {
+      setActiveIndex(parseElementIndices(item));
+    }
   });
   container.addEventListener('pointerout', (e) => {
     if (e.pointerType === 'touch') return;
-    const item = e.target.closest('[data-index]');
-    if (item && (!e.relatedTarget || !item.contains(e.relatedTarget))) {
+    const item = e.target.closest('[data-index], [data-indices]');
+    if (item && container.contains(item) && (!e.relatedTarget || !item.contains(e.relatedTarget))) {
       setActiveIndex(null);
     }
   });
 }
 
-// Relayout on resize and font load
+// Touch tap-toggle on Ledger, Timeline, and Cookie Matrix rows
+for (const container of [annotationsEl, timelineEl, cookieMatrixListEl]) {
+  container.addEventListener('click', (e) => {
+    if (lastSyncPointerType !== 'touch') return;
+    const item = e.target.closest('[data-index], [data-indices]');
+    if (!item || !container.contains(item)) return;
+    const indices = parseElementIndices(item);
+    if (indices.length === 0) return;
+    const key = indices.join(' ');
+    if (explainerEl.dataset.activeIndex === key) {
+      setActiveIndex(null);
+    } else {
+      setActiveIndex(indices);
+    }
+  });
+}
+
+document.addEventListener('click', (e) => {
+  if (lastSyncPointerType !== 'touch' || !explainerEl.dataset.activeIndex) return;
+  if (e.target.closest('#annotations [data-index], #timeline [data-index], #cookie-matrix-list [data-index]')) return;
+  setActiveIndex(null);
+});
+
+// Relayout on resize, text-spacing / font-size changes, and font load
 let lastObservedWidth = explainerEl.clientWidth;
-new ResizeObserver((entries) => {
-  const nextWidth = Math.round(entries[0].contentRect.width);
-  if (nextWidth !== lastObservedWidth) {
-    lastObservedWidth = nextWidth;
-    scheduleLayout();
+let lastObservedInputHeight = headerInputEl.offsetHeight;
+const lastObservedAnnotationHeights = new WeakMap();
+let observedAnnotations = [];
+
+const annotationResizeObserver = new ResizeObserver((entries) => {
+  if (diagramShellEl.dataset.mode !== 'brackets') return;
+  for (const entry of entries) {
+    const el = entry.target;
+    const nextHeight = Math.round(el.offsetHeight);
+    const prevHeight = lastObservedAnnotationHeights.get(el);
+    if (prevHeight !== undefined && Math.abs(nextHeight - prevHeight) > 1) {
+      scheduleLayout();
+      return;
+    }
   }
-}).observe(explainerEl);
+});
+
+function syncObservedAnnotationHeights(annotationEls) {
+  for (const el of observedAnnotations) {
+    annotationResizeObserver.unobserve(el);
+  }
+  observedAnnotations = Array.from(annotationEls);
+  for (const el of observedAnnotations) {
+    lastObservedAnnotationHeights.set(el, Math.round(el.offsetHeight));
+    annotationResizeObserver.observe(el);
+  }
+}
+
+const layoutResizeObserver = new ResizeObserver((entries) => {
+  let needsLayout = false;
+  for (const entry of entries) {
+    if (entry.target === explainerEl) {
+      const nextWidth = Math.round(entry.contentRect.width);
+      if (nextWidth !== lastObservedWidth) {
+        lastObservedWidth = nextWidth;
+        needsLayout = true;
+      }
+    } else if (entry.target === headerInputEl) {
+      const nextHeight = Math.round(headerInputEl.offsetHeight);
+      if (Math.abs(nextHeight - lastObservedInputHeight) > 1) {
+        lastObservedInputHeight = nextHeight;
+        needsLayout = true;
+      }
+    }
+  }
+  if (needsLayout) scheduleLayout();
+});
+layoutResizeObserver.observe(explainerEl);
+layoutResizeObserver.observe(headerInputEl);
+
 wideViewportMql.addEventListener('change', scheduleLayout);
 window.addEventListener('resize', scheduleLayout);
 if (document.fonts && document.fonts.ready) {
@@ -2785,6 +3035,9 @@ function restoreStateFromUrl({ isInitial = false } = {}) {
     // Hydrate pre-rendered default Cache-Control plate without DOM thrash
     const { tokens } = analyzeHeader('cache-control', DEFAULT_HEADER);
     currentTokens = tokens;
+    if (colorKeyFamilyEl && !colorKeyFamilyEl.textContent.trim()) {
+      colorKeyFamilyEl.textContent = 'Cache-Control';
+    }
     recordHistory(DEFAULT_HEADER, { anchor: DEFAULT_HEADER.length, focus: DEFAULT_HEADER.length });
     layoutDiagram();
   } else {

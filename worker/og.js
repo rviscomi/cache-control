@@ -7,13 +7,14 @@ import hanken500 from "@fontsource/hanken-grotesk/files/hanken-grotesk-latin-500
 import hanken600 from "@fontsource/hanken-grotesk/files/hanken-grotesk-latin-600-normal.woff";
 import { analyzeForMeta, resolveHeaderName } from "./meta.mjs";
 import { buildTimelineTracks } from "../lib/cache-control.mjs";
+import { tokenizeInlineDirectives } from "../lib/rich-text.mjs";
 
 const COLORS = {
   bg: "#141412",
   ink: "#f2f1eb",
   inkMuted: "#a1a098",
   inkSubtle: "#74736c",
-  rule: "#3d3c37",
+  rule: "#2f2f2b",
   scope: "#82a8f2",
   freshness: "#6ec4a8",
   stale: "#e4aa62",
@@ -72,6 +73,81 @@ function truncateNote(text, maxChars) {
   if (firstSentence && firstSentence.length <= maxChars) return firstSentence;
   return truncateText(text, maxChars);
 }
+
+function resolveNoteFamily(lowerHeader) {
+  if (lowerHeader === "set-cookie") return "set-cookie";
+  if (lowerHeader === "strict-transport-security") return "hsts";
+  if (
+    lowerHeader === "content-security-policy" ||
+    lowerHeader === "content-security-policy-report-only"
+  ) {
+    return "csp";
+  }
+  if (
+    lowerHeader === "cache-control" ||
+    lowerHeader === "cdn-cache-control" ||
+    lowerHeader === "cloudflare-cdn-cache-control" ||
+    lowerHeader === "surrogate-control"
+  ) {
+    return "cache-control";
+  }
+  return "other";
+}
+
+function buildNoteElement(noteText, tokens, synthesis, { marginTop = 18, fontSize = 17, maxChars = 130, maxWidth = 860 } = {}) {
+  const truncated = truncateNote(noteText, maxChars);
+  const parts = tokenizeInlineDirectives(truncated, {
+    family: synthesis?._noteFamily || "other",
+    headerName: synthesis?._noteHeaderName || "",
+    tokens,
+  });
+  const children = [];
+  for (const part of parts) {
+    if (part.type === "directive") {
+      children.push(
+        h(
+          "span",
+          {
+            style: {
+              fontFamily: "JetBrains Mono",
+              fontWeight: 500,
+              fontSize: Math.max(13, fontSize - 1.5),
+              color: roleColor(part.role),
+              whiteSpace: "pre",
+            },
+          },
+          part.text
+        )
+      );
+    } else {
+      const chunks = part.text.match(/\S+\s*|\s+/g) || [part.text];
+      for (const chunk of chunks) {
+        children.push(h("span", { style: { whiteSpace: "pre" } }, chunk));
+      }
+    }
+  }
+  return h(
+    "div",
+    {
+      style: {
+        display: "flex",
+        flexWrap: "wrap",
+        justifyContent: "center",
+        alignItems: "baseline",
+        marginTop,
+        fontFamily: "Hanken Grotesk",
+        fontWeight: 400,
+        fontSize,
+        lineHeight: 1.4,
+        color: COLORS.inkMuted,
+        maxWidth,
+        textAlign: "center",
+      },
+    },
+    ...children
+  );
+}
+
 function buildDisplayText(segments) {
   return segments.map((s) => s.text).join("");
 }
@@ -129,7 +205,7 @@ function buildBracketPlate(segments, tokens, synthesis) {
     const x1 = Math.round((lineLeft + start * charStep) * 2) / 2 + 1;
     const x2 = Math.round((lineLeft + end * charStep) * 2) / 2 - 1;
     const midX = Math.round(((x1 + x2) / 2) * 2) / 2;
-    const color = isErrorToken(token) ? COLORS.error : isWarningToken(token) ? COLORS.warn : roleColor(token.role);
+    const color = roleColor(token.role);
     const yDot = dotYs[i];
 
     svgChildren.push(
@@ -219,7 +295,8 @@ function buildBracketPlate(segments, tokens, synthesis) {
     dotYs[dotYs.length - 1] + 102
   );
   // Fall back to wrapped layout if estimated column heights would overflow the 630px card
-  if (maxColBottom > 290) {
+  const maxAllowedColBottom = synthesis.note ? 250 : 290;
+  if (maxColBottom > maxAllowedColBottom) {
     return null;
   }
   const stageHeight = maxColBottom;
@@ -259,7 +336,7 @@ function buildBracketPlate(segments, tokens, synthesis) {
         const tok = seg.token;
         const color = roleColor(tok.role);
         const borderBottom = isErrorToken(tok)
-          ? `2.5px dashed ${COLORS.error}`
+          ? `2.5px solid ${COLORS.error}`
           : isWarningToken(tok)
             ? `2.5px dashed ${COLORS.warn}`
             : "none";
@@ -361,7 +438,15 @@ function buildBracketPlate(segments, tokens, synthesis) {
           },
         },
         truncateText(synthesis.summary, 140)
-      )
+      ),
+      synthesis.note
+        ? buildNoteElement(synthesis.note, tokens, synthesis, {
+            marginTop: 10,
+            fontSize: 15.5,
+            maxChars: 120,
+            maxWidth: 800,
+          })
+        : null
     )
   );
 }
@@ -423,7 +508,7 @@ function buildTimelineBar(tokens, options = {}) {
                     fontSize: 12,
                     lineHeight: 1.2,
                     letterSpacing: "0.02em",
-                    color: COLORS.inkSubtle,
+                    color: COLORS.inkMuted,
                     marginBottom: 4,
                   },
                 },
@@ -513,22 +598,7 @@ function buildWrappedPlate(tokens, synthesis, sep = ", ", timelineOptions = null
   const isDualTimeline = Boolean(timeline?.isDual);
 
   const secondary = synthesis.note
-    ? h(
-        "div",
-        {
-          style: {
-            marginTop: 18,
-            fontFamily: "Hanken Grotesk",
-            fontWeight: 400,
-            fontSize: 17,
-            lineHeight: 1.4,
-            color: COLORS.warn,
-            maxWidth: 860,
-            textAlign: "center",
-          },
-        },
-        truncateNote(synthesis.note, 130)
-      )
+    ? buildNoteElement(synthesis.note, tokens, synthesis)
     : timeline?.element || null;
 
   return h(
@@ -566,7 +636,7 @@ function buildWrappedPlate(tokens, synthesis, sep = ", ", timelineOptions = null
       ...shown.map((tok, i) => {
         const color = roleColor(tok.role);
         const underline = isErrorToken(tok)
-          ? `2.5px dashed ${COLORS.error}`
+          ? `2.5px solid ${COLORS.error}`
           : isWarningToken(tok)
             ? `2.5px dashed ${COLORS.warn}`
             : `2px solid ${color}66`;
@@ -637,7 +707,12 @@ function buildWrappedPlate(tokens, synthesis, sep = ", ", timelineOptions = null
 
 export async function renderOgPng(rawHeader, headerName = "cache-control") {
   const lower = resolveHeaderName(headerName);
-  const { canonical, delimiter: sep, segments, tokens, synthesis, timelineOptions } = analyzeForMeta(rawHeader, lower);
+  const { canonical, delimiter: sep, segments, tokens, synthesis: rawSynthesis, timelineOptions } = analyzeForMeta(rawHeader, lower);
+  const synthesis = {
+    ...rawSynthesis,
+    _noteFamily: resolveNoteFamily(lower),
+    _noteHeaderName: lower,
+  };
 
   const fullText = buildDisplayText(segments);
   const useBrackets = tokens.length >= 1 && tokens.length <= 3 && fullText.length <= 52;
