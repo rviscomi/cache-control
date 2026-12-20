@@ -1471,60 +1471,6 @@ html[data-custom-loading] .explainer {
   }
 }
 
-@media (pointer: coarse) {
-  :root {
-    --target-size: 44px;
-  }
-
-  .text-action {
-    padding: 0.5rem 0.72rem;
-  }
-
-  .byline a {
-    min-block-size: var(--target-size);
-    display: inline-flex;
-    align-items: center;
-  }
-
-  .header-input,
-  .plate-value {
-    min-block-size: var(--target-size);
-  }
-
-  .preset-btn {
-    justify-content: center;
-  }
-}
-
-/* Reduced motion: preserve calm 100ms opacity feedback while omitting spatial motion */
-@media (prefers-reduced-motion: reduce) {
-  .color-key,
-  .header-switcher,
-  .raw-dialog,
-  .raw-dialog::backdrop,
-  .copy-tip,
-  .token,
-  .annotation,
-  .bracket-group,
-  .timeline-seg,
-  .text-action,
-  .preset-btn,
-  .brand-switcher-btn,
-  .brand-switcher-caret,
-  .switcher-item,
-  .group-filter,
-  .plate-focus-btn,
-  .header-plate,
-  .group-note,
-  .multi-exit-btn,
-  .raw-dialog-close,
-  .cookie-matrix-row,
-  .synthesis-fact-source a,
-  .byline a {
-    transition-duration: 100ms;
-  }
-}
-
 /* ==========================================================================
    Multi-header navigation, header switcher, cookie matrix & raw modal dialog
    ========================================================================== */
@@ -2743,6 +2689,60 @@ html[data-custom-loading] .explainer {
   .plate-focus-btn:active,
   .raw-dialog-close:active {
     scale: 0.94;
+  }
+}
+
+@media (pointer: coarse) {
+  :root {
+    --target-size: 44px;
+  }
+
+  .text-action {
+    padding: 0.5rem 0.72rem;
+  }
+
+  .byline a {
+    min-block-size: var(--target-size);
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .header-input,
+  .plate-value {
+    min-block-size: var(--target-size);
+  }
+
+  .preset-btn {
+    justify-content: center;
+  }
+}
+
+/* Reduced motion: preserve calm 100ms opacity feedback while omitting spatial motion */
+@media (prefers-reduced-motion: reduce) {
+  .color-key,
+  .header-switcher,
+  .raw-dialog,
+  .raw-dialog::backdrop,
+  .copy-tip,
+  .token,
+  .annotation,
+  .bracket-group,
+  .timeline-seg,
+  .text-action,
+  .preset-btn,
+  .brand-switcher-btn,
+  .brand-switcher-caret,
+  .switcher-item,
+  .group-filter,
+  .plate-focus-btn,
+  .header-plate,
+  .group-note,
+  .multi-exit-btn,
+  .raw-dialog-close,
+  .cookie-matrix-row,
+  .synthesis-fact-source a,
+  .byline a {
+    transition-duration: 100ms;
   }
 }
 
