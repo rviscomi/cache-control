@@ -18,17 +18,15 @@ import {
   createRandomHeaderPicker,
 } from './lib/cache-control.mjs';
 import {
-  PATH_TO_HEADER,
-  HEADER_TO_PATH,
   HEADER_DEFAULTS,
   CACHE_CONTROL_LIKE,
-  resolveHeaderName,
   getHeaderDescriptor,
   analyzeHeader,
 } from './lib/headers.mjs';
 import { analyzeResponseInterplay } from './lib/interplay.mjs';
-import { redactHeaderEntries } from './lib/redact.mjs';
 import { tokenizeInlineDirectives, tokenizeInterplayMessage } from './lib/rich-text.mjs';
+import { buildAppUrl, parseAppUrl } from './lib/url-state.mjs';
+import { createEntryHistoryStore } from './lib/session-state.mjs';
 
 const SAMPLE_MULTI_RESPONSE = [
   'HTTP/2 200',
@@ -187,21 +185,10 @@ function getRandomPickerForHeader(headerName) {
 }
 
 // Scoped undo/redo history per entry.id
-const MAX_HISTORY = 100;
-const HISTORY_COALESCE_MS = 400;
-const historyByEntry = new Map();
-
-function getEntryHistory(entryId) {
-  let h = historyByEntry.get(entryId);
-  if (!h) {
-    h = { undoStack: [], redoStack: [], lastCoalescedAt: 0 };
-    historyByEntry.set(entryId, h);
-  }
-  return h;
-}
+const historyStore = createEntryHistoryStore();
 
 function clearHistory() {
-  historyByEntry.clear();
+  historyStore.clear();
 }
 
 function getActiveEntry() {
@@ -283,24 +270,8 @@ function selectAllHeader() {
 }
 
 function recordHistory(value, selection, { coalesce = false } = {}) {
-  const now = Date.now();
   const entry = getActiveEntry();
-  const h = getEntryHistory(entry.id);
-  const top = h.undoStack[h.undoStack.length - 1];
-  if (top && top.value === value) {
-    if (selection) top.selection = selection;
-    return;
-  }
-  if (coalesce && h.undoStack.length > 1 && (now - h.lastCoalescedAt) < HISTORY_COALESCE_MS) {
-    h.undoStack[h.undoStack.length - 1] = { value, selection };
-    h.lastCoalescedAt = now;
-    h.redoStack.length = 0;
-    return;
-  }
-  h.undoStack.push({ value, selection });
-  if (h.undoStack.length > MAX_HISTORY) h.undoStack.shift();
-  h.lastCoalescedAt = coalesce ? now : 0;
-  h.redoStack.length = 0;
+  historyStore.record(entry.id, value, selection, { coalesce });
 }
 
 function applyHistoryEntry(hist) {
@@ -329,19 +300,16 @@ function applyHistoryEntry(hist) {
 
 function undoHistory() {
   const entry = getActiveEntry();
-  const h = getEntryHistory(entry.id);
-  if (h.undoStack.length <= 1) return false;
-  h.redoStack.push(h.undoStack.pop());
-  applyHistoryEntry(h.undoStack[h.undoStack.length - 1]);
+  const prev = historyStore.undo(entry.id);
+  if (!prev) return false;
+  applyHistoryEntry(prev);
   return true;
 }
 
 function redoHistory() {
   const entry = getActiveEntry();
-  const h = getEntryHistory(entry.id);
-  if (h.redoStack.length === 0) return false;
-  const next = h.redoStack.pop();
-  h.undoStack.push(next);
+  const next = historyStore.redo(entry.id);
+  if (!next) return false;
   applyHistoryEntry(next);
   return true;
 }
@@ -1753,40 +1721,13 @@ function setActiveIndex(indices) {
 }
 
 function buildShareUrl() {
-  const url = new URL(window.location.origin);
-  let redacted = false;
-
-  if (state.mode === 'multi') {
-    const safe = redactHeaderEntries(state.entries);
-    redacted = safe.redactedCount > 0;
-    const serialized = serializeHttpHeaders(safe.entries, state.statusLine);
-    const hashParams = new URLSearchParams();
-    if (state.activeGroup && state.activeGroup !== 'all') {
-      hashParams.set('g', state.activeGroup);
-    }
-    hashParams.set('b', encodeBase64Url(serialized));
-    url.pathname = '/';
-    url.hash = hashParams.toString();
-    return { url, redacted };
-  }
-
-  const entry = getActiveEntry();
-  const safeSingle = redactHeaderEntries([entry]);
-  const val = safeSingle.entries[0].value.trim();
-  redacted = safeSingle.redactedCount > 0;
-
-  if (HEADER_TO_PATH[entry.name]) {
-    url.pathname = HEADER_TO_PATH[entry.name];
-    if (val && val !== HEADER_DEFAULTS[entry.name]) {
-      url.searchParams.set('v', val);
-    }
-  } else {
-    url.pathname = '/';
-    url.searchParams.set('h', entry.name);
-    if (val) url.searchParams.set('v', val);
-  }
-
-  return { url, redacted };
+  return buildAppUrl(window.location.origin, {
+    mode: state.mode,
+    entries: state.entries,
+    activeEntry: getActiveEntry(),
+    activeGroup: state.activeGroup,
+    statusLine: state.statusLine,
+  });
 }
 
 const UNREDACTED_STORAGE_PREFIX = 'headers-unredacted:';
@@ -2816,20 +2757,6 @@ function reportCopy(button, ok, label = null) {
   }, 2200));
 }
 
-function encodeBase64Url(str) {
-  const bytes = new TextEncoder().encode(str);
-  let bin = '';
-  bytes.forEach((b) => { bin += String.fromCharCode(b); });
-  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-function decodeBase64Url(b64) {
-  const norm = b64.replace(/-/g, '+').replace(/_/g, '/');
-  const bin = atob(norm);
-  const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
-  return new TextDecoder().decode(bytes);
-}
-
 async function copyShareLink(button) {
   const { url, redacted } = buildShareUrl();
 
@@ -2988,7 +2915,6 @@ if (!Object.hasOwn(HTMLElement.prototype, 'popover')) {
 
 // Restore state from URL (shared by initial bootstrap, popstate, and hashchange)
 function restoreStateFromUrl({ isInitial = false } = {}) {
-  const params = new URLSearchParams(window.location.search);
   const rawHash = (window.location.hash || '').replace(/^#/, '');
   const hashParams = new URLSearchParams(rawHash);
   const cached = loadUnredactedState(window.location.href);
@@ -3005,30 +2931,21 @@ function restoreStateFromUrl({ isInitial = false } = {}) {
     switchToSingleHeader(cached.name, cached.value, { syncUrl: false, historyMode: 'none' });
     return;
   }
-  const hashBlock = hashParams.get('b');
-  const normPath = (window.location.pathname.replace(/\/+$/, '') || '/').toLowerCase();
-  const pathHeader = PATH_TO_HEADER[normPath];
-  const paramHeader = params.get('h');
-  const paramValue = params.get('v');
 
-  if (hashBlock) {
-    try {
-      const decoded = decodeBase64Url(hashBlock);
-      loadRawBlock(decoded, {
-        syncUrl: false,
-        historyMode: 'none',
-        group: hashParams.get('g'),
-        index: Number(hashParams.get('i') || 0),
-      });
-    } catch {
-      renderActive({ syncUrl: false, historyMode: 'none' });
-    }
-  } else if (pathHeader || paramHeader) {
-    const targetHeader = resolveHeaderName(pathHeader || paramHeader);
-    const initialVal = paramValue !== null ? paramValue : (HEADER_DEFAULTS[targetHeader] || '');
-    switchToSingleHeader(targetHeader, initialVal, { syncUrl: false, historyMode: 'none' });
-  } else if (paramValue && paramValue !== DEFAULT_HEADER) {
-    loadRawBlock(paramValue, { syncUrl: false, historyMode: 'none' });
+  const parsed = parseAppUrl(window.location.href);
+  if (parsed.kind === 'multi') {
+    loadRawBlock(parsed.raw, {
+      syncUrl: false,
+      historyMode: 'none',
+      group: parsed.group,
+      index: parsed.index,
+    });
+  } else if (parsed.kind === 'multi-invalid') {
+    renderActive({ syncUrl: false, historyMode: 'none' });
+  } else if (parsed.kind === 'single') {
+    switchToSingleHeader(parsed.headerName, parsed.value, { syncUrl: false, historyMode: 'none' });
+  } else if (parsed.kind === 'raw-value') {
+    loadRawBlock(parsed.value, { syncUrl: false, historyMode: 'none' });
   } else if (isInitial) {
     // Hydrate pre-rendered default Cache-Control plate without DOM thrash
     const { tokens } = analyzeHeader('cache-control', DEFAULT_HEADER);
