@@ -1147,6 +1147,7 @@ function renderResponseSheet() {
     responseSheetEl.hidden = true;
     explainerEl.hidden = false;
     rawBtnLabelEl.textContent = 'Paste headers';
+    rawBtnEl.title = 'Paste headers';
     return;
   }
 
@@ -1154,6 +1155,7 @@ function renderResponseSheet() {
   responseSheetEl.hidden = false;
   explainerEl.hidden = true;
   rawBtnLabelEl.textContent = 'Edit raw';
+  rawBtnEl.title = 'Edit raw';
 
   const interplay = analyzeResponseInterplay(state.entries);
   const populatedGroups = HEADER_GROUPS.filter((g) => getEntriesInGroup(g.id).length > 0);
