@@ -23,10 +23,11 @@ import {
   getHeaderDescriptor,
   analyzeHeader,
 } from './lib/headers.mjs';
-import { analyzeResponseInterplay } from './lib/interplay.mjs';
+import { analyzeResponseInterplay, shouldSuppressPlateNote } from './lib/interplay.mjs';
 import { tokenizeInlineDirectives, tokenizeInterplayMessage } from './lib/rich-text.mjs';
 import { buildAppUrl, parseAppUrl } from './lib/url-state.mjs';
 import { createEntryHistoryStore } from './lib/session-state.mjs';
+import { resolveColumnPlacements } from './lib/bracket-layout.mjs';
 
 const SAMPLE_MULTI_RESPONSE = [
   'HTTP/2 200',
@@ -730,42 +731,11 @@ function renderPlateBody(plateEl, entry, analysis) {
     ol.className = 'plate-annotations';
     ol.setAttribute('role', 'list');
     ol.setAttribute('aria-label', `${entry.canonicalName} directive explanations`);
-    for (const token of analysis.tokens) {
-      const li = document.createElement('li');
-      li.className = 'annotation plate-annotation';
-      li.dataset.role = token.role || 'unknown';
-      li.dataset.index = String(token.index);
-      const diagKind = token.diagnostic || (token.invalid ? 'error' : token.warn ? 'warning' : '');
-      if (diagKind) li.dataset.diagnostic = diagKind;
-
-      const dot = document.createElement('span');
-      dot.className = 'annotation-dot';
-      dot.setAttribute('aria-hidden', 'true');
-
-      const content = document.createElement('div');
-      content.className = 'annotation-content';
-
-      const tokEl = document.createElement('span');
-      tokEl.className = 'annotation-token';
-      tokEl.textContent = token.raw;
-      appendDiagnosticSrSuffix(tokEl, diagKind);
-
-      const titleEl = document.createElement('p');
-      titleEl.className = 'annotation-title';
-      setTitleWithDiagnosticPrefix(titleEl, token.title, diagKind);
-
-      const bodyText = token.detail || token.body || '';
-      content.append(tokEl, titleEl);
-      if (bodyText) {
-        const pEl = document.createElement('p');
-        pEl.className = 'annotation-body';
-        pEl.textContent = bodyText;
-        content.append(pEl);
-      }
-
-      li.append(dot, content);
-      ol.append(li);
-    }
+    ol.append(buildAnnotationListFragment(analysis.tokens, {
+      itemClass: 'annotation plate-annotation',
+      titleTag: 'p',
+      omitEmptyBody: true,
+    }));
     frag.append(ol);
   }
 
@@ -780,10 +750,7 @@ function renderPlateBody(plateEl, entry, analysis) {
       synth.append(p);
       describedBy.push(summaryId);
     }
-    const suppressNote =
-      entry.name === 'vary' &&
-      state.entries.some((e) => CACHE_CONTROL_LIKE.has(e.name)) &&
-      /fragments shared caches|prevents shared caches/i.test(analysis.synthesis.note || '');
+    const suppressNote = shouldSuppressPlateNote(entry, state.entries, analysis.synthesis);
     if (analysis.synthesis.note && !suppressNote) {
       const note = document.createElement('p');
       note.className = 'plate-note';
@@ -1168,11 +1135,11 @@ function renderTokensIntoInput(segments) {
   renderTokensIntoElement(headerInputEl, segments);
 }
 
-function renderAnnotations(tokens) {
+function buildAnnotationListFragment(tokens, { itemClass = 'annotation', titleTag = 'h3', omitEmptyBody = false } = {}) {
   const frag = document.createDocumentFragment();
   for (const token of tokens) {
     const li = document.createElement('li');
-    li.className = 'annotation';
+    li.className = itemClass;
     li.dataset.role = token.role || 'unknown';
     li.dataset.index = String(token.index);
     const diagKind = token.diagnostic || (token.invalid ? 'error' : token.warn ? 'warning' : '');
@@ -1190,19 +1157,31 @@ function renderAnnotations(tokens) {
     tokEl.textContent = token.raw;
     appendDiagnosticSrSuffix(tokEl, diagKind);
 
-    const titleEl = document.createElement('h3');
+    const titleEl = document.createElement(titleTag);
     titleEl.className = 'annotation-title';
     setTitleWithDiagnosticPrefix(titleEl, token.title, diagKind);
 
-    const bodyEl = document.createElement('p');
-    bodyEl.className = 'annotation-body';
-    bodyEl.textContent = token.detail || token.body || '';
+    const bodyText = token.detail || token.body || '';
+    content.append(tokEl, titleEl);
+    if (!omitEmptyBody || bodyText) {
+      const bodyEl = document.createElement('p');
+      bodyEl.className = 'annotation-body';
+      bodyEl.textContent = bodyText;
+      content.append(bodyEl);
+    }
 
-    content.append(tokEl, titleEl, bodyEl);
     li.append(dot, content);
     frag.append(li);
   }
-  annotationsEl.replaceChildren(frag);
+  return frag;
+}
+
+function renderAnnotations(tokens) {
+  annotationsEl.replaceChildren(buildAnnotationListFragment(tokens, {
+    itemClass: 'annotation',
+    titleTag: 'h3',
+    omitEmptyBody: false,
+  }));
 }
 
 function buildTimelineFragment(tracks) {
@@ -1593,28 +1572,20 @@ function layoutDiagram() {
     const x0 = Math.max(0, rect.left - shellRect.left);
     const x1 = Math.min(shellWidth, rect.right - shellRect.left);
     const mid = (x0 + x1) / 2;
-    const desiredWidth = Math.max(minColWidth, Math.min(maxColWidth, Math.max(x1 - x0, 210)));
-    return { index: i, role: currentTokens[i].role, x0, x1, mid, colWidth: desiredWidth };
+    const colWidth = Math.max(minColWidth, Math.min(maxColWidth, Math.max(x1 - x0, 210)));
+    return {
+      index: i,
+      role: currentTokens[i].role,
+      x0,
+      x1,
+      mid,
+      colWidth,
+      width: colWidth,
+      idealLeft: mid - colWidth / 2,
+    };
   });
 
-  const placements = spans.map((s) => {
-    const preferLeft = s.mid - s.colWidth / 2;
-    return { ...s, left: Math.max(0, Math.min(shellWidth - s.colWidth, preferLeft)) };
-  });
-
-  for (let i = 1; i < placements.length; i++) {
-    const minLeft = placements[i - 1].left + placements[i - 1].colWidth + colGap;
-    if (placements[i].left < minLeft) placements[i].left = minLeft;
-  }
-
-  const last = placements[placements.length - 1];
-  if (last.left + last.colWidth > shellWidth) {
-    last.left = Math.max(0, shellWidth - last.colWidth);
-    for (let i = placements.length - 2; i >= 0; i--) {
-      const maxLeft = placements[i + 1].left - placements[i].colWidth - colGap;
-      if (placements[i].left > maxLeft) placements[i].left = Math.max(0, maxLeft);
-    }
-  }
+  const placements = resolveColumnPlacements(spans, shellWidth, colGap);
 
   const bracketY = 12;
   const baseStem = 46;

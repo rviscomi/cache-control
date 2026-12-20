@@ -8,6 +8,7 @@
 import { analyzeForMeta, resolveHeaderName } from "./meta.mjs";
 import { buildTimelineTracks } from "../lib/cache-control.mjs";
 import { tokenizeInlineDirectives } from "../lib/rich-text.mjs";
+import { resolveColumnPlacements } from "../lib/bracket-layout.mjs";
 
 const COLORS = {
   bg: "#141412",
@@ -230,36 +231,15 @@ function buildBracketPlate(segments, tokens, synthesis) {
       midX,
       yDot,
       width,
-      left: Math.max(0, Math.min(STAGE_WIDTH - width, idealLeft)),
+      idealLeft,
       estHeight: estimateBracketColumnHeight(token, width),
       centered: tokens.length === 1,
     };
   });
 
-  // Forward pass: push overlapping columns rightward
-  for (let i = 1; i < rawCols.length; i++) {
-    const prev = rawCols[i - 1];
-    const curr = rawCols[i];
-    const minLeft = prev.left + prev.width + BRACKET_COL_GAP;
-    if (curr.left < minLeft) {
-      curr.left = minLeft;
-    }
-  }
-
-  // Backward pass: clamp from right edge and push left to resolve overlaps
-  if (rawCols.length > 0) {
-    const last = rawCols[rawCols.length - 1];
-    if (last.left + last.width > STAGE_WIDTH) {
-      last.left = STAGE_WIDTH - last.width;
-    }
-    for (let i = rawCols.length - 2; i >= 0; i--) {
-      const curr = rawCols[i];
-      const next = rawCols[i + 1];
-      const maxLeft = next.left - curr.width - BRACKET_COL_GAP;
-      if (curr.left > maxLeft) {
-        curr.left = maxLeft;
-      }
-    }
+  const placedCols = resolveColumnPlacements(rawCols, STAGE_WIDTH, BRACKET_COL_GAP, { clampLeft: false });
+  for (let i = 0; i < rawCols.length; i++) {
+    rawCols[i].left = placedCols[i].left;
   }
 
   // Verify bounds, non-overlap, and zero stem/dot intrusions into adjacent columns
