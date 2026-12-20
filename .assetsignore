@@ -9,10 +9,12 @@ node_modules
 scripts
 worker
 AGENTS.md
+CUJS.md
 DESIGN.md
+GLOSSARY.md
 PRODUCT.md
 README.md
-app.test.js
+lib/*.test.mjs
 package.json
 package-lock.json
 wrangler.jsonc

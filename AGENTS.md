@@ -28,6 +28,6 @@
 - Avoid emdashes (U+2014) in UI copy, comments, documentation, and responses. Use commas, colons, semicolons, periods, or parentheses instead.
 
 ## UI & Rich-Text Formatting
-- Directive names in notes: Any time a directive name (or keyword/token value) is used in a note (including single-header synthesis notes, multi-header plate notes, archive facts, and cross-header interplay notes), it must be color-coded to match its role using `tokenizeInlineDirectives` / `tokenizeInterplayMessage` in `lib/rich-text.mjs` (or `renderRichNote` in `app.js`). Whenever adding a new header family, companion header, or directive/note, ensure its directive names are covered by `lib/rich-text.mjs` and verified with unit tests in `lib/headers.test.mjs`.
+- Directive names in notes: Any time a directive name (or keyword/token value) is used in a note (including single-header synthesis notes, multi-header plate notes, archive facts, and cross-header interplay notes), it must be color-coded to match its role using `tokenizeInlineDirectives` / `tokenizeInterplayMessage` in `lib/rich-text.mjs`. Whenever adding a new header family, companion header, or directive/note, ensure its directive names are covered by `lib/rich-text.mjs` and verified with unit tests in `lib/headers.test.mjs`.
 
 

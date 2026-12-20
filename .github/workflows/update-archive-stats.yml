@@ -142,7 +142,7 @@ jobs:
             - **Crawl date:** `${{ steps.update.outputs.crawl_date }}` (${{ steps.update.outputs.crawl_label }})
             - **Source:** `${{ inputs.source || 'sample' }}`
             - **Responses analyzed:** `${{ steps.update.outputs.total_responses }}`
-            - **Files updated:** `data/archive-stats.json`, `app.js`, `index.html`
+            - **Files updated:** `data/archive-stats.json`, `lib/cache-control.mjs`, `index.html`
 
             `npm test` passed on this branch.
           labels: |

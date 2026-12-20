@@ -1,6 +1,6 @@
 /**
  * Unified HTTP Headers Explainer UI controller (Typographic Syntax Plate).
- * Consumes Capo-compatible parsers/validators in ./lib/ and the RFC 9111 Cache-Control engine in ./app.js.
+ * Consumes the unified header registry and analyzers in ./lib/.
  */
 
 import {
@@ -11,26 +11,25 @@ import {
   serializeHttpHeaders,
 } from './lib/http-parser.mjs';
 import {
-  DEFAULT_SET_COOKIE,
-  SET_COOKIE_ROLES,
-  SET_COOKIE_PRESETS,
-  SET_COOKIE_BANK,
-  parseSetCookieHeader,
-  markSetCookieDiagnostics,
-  synthesizeSetCookie,
-  buildCookieMatrix,
-} from './lib/set-cookie.mjs';
-import { GENERIC_ROLES, COMPANION_BANKS, analyzeCompanionHeader } from './lib/companions.mjs';
-import { CSP_ROLES, CSP_BANK, analyzeCspHeader } from './lib/csp.mjs';
-import { HSTS_ROLES, HSTS_BANK, analyzeHstsHeader } from './lib/hsts.mjs';
+  DEFAULT_HEADER,
+  ARCHIVE_STATS,
+  DICE_PIPS,
+  nextDieFace,
+  createRandomHeaderPicker,
+  getInlineDirectiveRole,
+} from './lib/cache-control.mjs';
+import {
+  PATH_TO_HEADER,
+  HEADER_TO_PATH,
+  HEADER_DEFAULTS,
+  CACHE_CONTROL_LIKE,
+  resolveHeaderName,
+  getHeaderDescriptor,
+  analyzeHeader,
+} from './lib/headers.mjs';
 import { analyzeResponseInterplay } from './lib/interplay.mjs';
 import { redactHeaderEntries } from './lib/redact.mjs';
 import { tokenizeInlineDirectives, tokenizeInterplayMessage } from './lib/rich-text.mjs';
-
-const CC = window.__CACHE_CONTROL__;
-if (!CC) {
-  throw new Error('Expected window.__CACHE_CONTROL__ from app.js');
-}
 
 const SAMPLE_MULTI_RESPONSE = [
   'HTTP/2 200',
@@ -44,67 +43,6 @@ const SAMPLE_MULTI_RESPONSE = [
   'access-control-allow-origin: *',
   'access-control-allow-credentials: true',
 ].join('\n');
-
-const CACHE_CONTROL_ROLES = [
-  { role: 'scope', label: 'Scope', examples: ['public', 'private'] },
-  { role: 'freshness', label: 'Freshness', examples: ['max-age', 's-maxage', 'immutable'] },
-  { role: 'stale', label: 'Stale grace', examples: ['stale-while-revalidate', 'stale-if-error'] },
-  { role: 'revalidate', label: 'Revalidation', examples: ['no-cache', 'must-revalidate'] },
-  { role: 'restrict', label: 'Restriction', examples: ['no-store', 'no-transform'] },
-];
-
-const CACHE_CONTROL_PRESETS = [
-  { label: 'Immutable', value: 'public, max-age=31536000, immutable' },
-  { label: 'CDN + SWR', value: 'public, max-age=3600, stale-while-revalidate=86400' },
-  { label: 'Private', value: 'private, no-cache' },
-  { label: 'No store', value: 'no-store' },
-  { label: 'Legacy bloat', value: 'no-cache, no-store, must-revalidate' },
-];
-
-const CSP_PRESETS = [
-  { label: 'Strict self', value: "default-src 'self'; script-src 'self' 'report-sample'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'" },
-  { label: 'Nonce scripts', value: "script-src 'nonce-r4nd0m' 'strict-dynamic' 'report-sample'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; report-to main-endpoint" },
-  { label: 'Upgrade HTTPS', value: "default-src 'self' https:; upgrade-insecure-requests; frame-ancestors 'self'" },
-  { label: 'Unsafe legacy', value: "default-src *; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'" },
-];
-
-const HSTS_PRESETS = [
-  { label: 'Preload (2y)', value: 'max-age=63072000; includeSubDomains; preload' },
-  { label: '1 year', value: 'max-age=31536000; includeSubDomains' },
-  { label: 'Short test', value: 'max-age=300' },
-  { label: 'Disable', value: 'max-age=0' },
-];
-
-const HEADER_DEFAULTS = {
-  'cache-control': CC.DEFAULT_HEADER,
-  'set-cookie': DEFAULT_SET_COOKIE,
-  'content-security-policy': "default-src 'self'; script-src 'self' 'report-sample'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'",
-  'strict-transport-security': 'max-age=63072000; includeSubDomains; preload',
-  'permissions-policy': 'camera=(), microphone=(), geolocation=(self)',
-  'referrer-policy': 'strict-origin-when-cross-origin',
-};
-
-const PATH_TO_HEADER = {
-  '/cache-control': 'cache-control',
-  '/set-cookie': 'set-cookie',
-  '/cookie': 'set-cookie',
-  '/csp': 'content-security-policy',
-  '/hsts': 'strict-transport-security',
-};
-
-const HEADER_TO_PATH = {
-  'cache-control': '/cache-control',
-  'set-cookie': '/set-cookie',
-  'content-security-policy': '/csp',
-  'strict-transport-security': '/hsts',
-};
-
-const CACHE_CONTROL_LIKE = new Set([
-  'cache-control',
-  'cdn-cache-control',
-  'cloudflare-cdn-cache-control',
-  'surrogate-control',
-]);
 
 const ROLE_COLORS = {
   scope: '--role-scope',
@@ -222,7 +160,7 @@ const state = {
     id: 'cache-control-0',
     name: 'cache-control',
     canonicalName: 'Cache-Control',
-    value: CC.DEFAULT_HEADER,
+    value: DEFAULT_HEADER,
     group: 'caching',
   }],
   activeGroup: 'caching',
@@ -235,26 +173,15 @@ let layoutRafId = null;
 let isComposing = false;
 let currentDieFace = Number(diceIconEl?.dataset.face) || 5;
 let diceSwapTimer = null;
-const randomPickers = {
-  'cache-control': CC.createRandomHeaderPicker(CC.REAL_WORLD_BANK),
-  'set-cookie': CC.createRandomHeaderPicker(SET_COOKIE_BANK),
-  'content-security-policy': CC.createRandomHeaderPicker(CSP_BANK),
-  'strict-transport-security': CC.createRandomHeaderPicker(HSTS_BANK),
-  ...Object.fromEntries(
-    Object.entries(COMPANION_BANKS).map(([name, bank]) => [name, CC.createRandomHeaderPicker(bank)])
-  ),
-};
+const randomPickers = new Map();
 
 function getRandomPickerForHeader(headerName) {
-  const lower = String(headerName || '').toLowerCase();
-  if (CACHE_CONTROL_LIKE.has(lower)) return randomPickers['cache-control'];
-  if (lower === 'set-cookie') return randomPickers['set-cookie'];
-  if (lower === 'content-security-policy' || lower === 'content-security-policy-report-only') {
-    return randomPickers['content-security-policy'];
+  const { bank } = getHeaderDescriptor(headerName);
+  if (!bank || bank.length === 0) return null;
+  if (!randomPickers.has(bank)) {
+    randomPickers.set(bank, createRandomHeaderPicker(bank));
   }
-  if (lower === 'strict-transport-security') return randomPickers['strict-transport-security'];
-  const baseName = lower.endsWith('-report-only') ? lower.slice(0, -'-report-only'.length) : lower;
-  return randomPickers[lower] || randomPickers[baseName] || null;
+  return randomPickers.get(bank);
 }
 
 // Scoped undo/redo history per entry.id
@@ -421,88 +348,7 @@ function redoHistory() {
  * Analyze any header entry into a uniform plate model.
  */
 function analyzeEntry(entry) {
-  const lower = entry.name.toLowerCase();
-  if (CACHE_CONTROL_LIKE.has(lower)) {
-    const ccOptions = {
-      scope: lower === 'cache-control' ? 'all' : 'cdn',
-      headerName: lower,
-    };
-    const { segments, tokens } = CC.parseHeader(entry.value, ccOptions);
-    CC.markDiagnostics(tokens, ccOptions);
-    const synthesis = CC.synthesize(tokens, ccOptions);
-    const useCase = CC.getUseCase(tokens, ccOptions);
-    const fact = lower === 'cache-control' ? CC.getArchiveFact(tokens) : null;
-    const timeline = CC.buildTimelineTracks(tokens, ccOptions);
-    return {
-      family: 'cache-control',
-      headerName: lower,
-      roles: CACHE_CONTROL_ROLES,
-      segments,
-      tokens,
-      synthesis: {
-        summary: synthesis.summary,
-        bestFor: useCase,
-        note: synthesis.note,
-        fact,
-      },
-      timeline,
-      cookieMatrix: null,
-    };
-  }
-
-  if (lower === 'set-cookie') {
-    const { segments, tokens } = parseSetCookieHeader(entry.value);
-    const diag = markSetCookieDiagnostics(tokens, entry.value);
-    const synthesis = synthesizeSetCookie(tokens, diag);
-    const cookieMatrix = buildCookieMatrix(tokens);
-    return {
-      family: 'set-cookie',
-      roles: SET_COOKIE_ROLES,
-      segments,
-      tokens,
-      synthesis,
-      timeline: null,
-      cookieMatrix,
-    };
-  }
-
-  if (lower === 'content-security-policy' || lower === 'content-security-policy-report-only') {
-    const res = analyzeCspHeader(entry.canonicalName, entry.value);
-    return {
-      family: 'csp',
-      roles: CSP_ROLES,
-      segments: res.segments,
-      tokens: res.tokens,
-      synthesis: res.synthesis,
-      timeline: null,
-      cookieMatrix: null,
-    };
-  }
-
-  if (lower === 'strict-transport-security') {
-    const res = analyzeHstsHeader(entry.value);
-    return {
-      family: 'hsts',
-      roles: HSTS_ROLES,
-      segments: res.segments,
-      tokens: res.tokens,
-      synthesis: res.synthesis,
-      timeline: null,
-      cookieMatrix: null,
-    };
-  }
-
-  const res = analyzeCompanionHeader(entry.canonicalName, entry.value);
-  return {
-    family: 'other',
-    headerName: lower,
-    roles: GENERIC_ROLES,
-    segments: res.segments,
-    tokens: res.tokens,
-    synthesis: res.synthesis,
-    timeline: null,
-    cookieMatrix: null,
-  };
+  return analyzeHeader(entry.name, entry.value);
 }
 
 function getEntrySeverity(entry) {
@@ -565,11 +411,8 @@ function renderPresetsForHeader(entry) {
   presetsDividerEl.hidden = !hasRandom;
   randomBtnEl.hidden = !hasRandom;
 
-  let list = null;
-  if (CACHE_CONTROL_LIKE.has(lower)) list = CACHE_CONTROL_PRESETS;
-  else if (lower === 'set-cookie') list = SET_COOKIE_PRESETS;
-  else if (lower === 'content-security-policy' || lower === 'content-security-policy-report-only') list = CSP_PRESETS;
-  else if (lower === 'strict-transport-security') list = HSTS_PRESETS;
+  const { presets } = getHeaderDescriptor(lower);
+  const list = presets.length > 0 ? presets : null;
 
   if (list) {
     const frag = document.createDocumentFragment();
@@ -1527,7 +1370,7 @@ function renderRichText(el, text, tokens, { family = 'other', headerName = '' } 
     family,
     headerName,
     tokens,
-    resolveCacheControlRole: CC.getInlineDirectiveRole,
+    resolveCacheControlRole: getInlineDirectiveRole,
   });
   for (const part of parts) {
     if (part.type === 'text') {
@@ -1589,7 +1432,7 @@ function renderSynthesis(synthesis, { family = 'other', headerName = '', tokens 
           link.href = 'https://httparchive.org';
           link.rel = 'noopener';
           link.textContent = 'HTTP Archive';
-          cite.append(document.createTextNode(' ('), link, document.createTextNode(`, ${CC.ARCHIVE_STATS.label})`));
+          cite.append(document.createTextNode(' ('), link, document.createTextNode(`, ${ARCHIVE_STATS.label})`));
           synthesisFactEl.append(cite);
         }
       }
@@ -2573,7 +2416,7 @@ presetsEl.addEventListener('click', (e) => {
 
 function renderDiePips(face) {
   if (!diceIconEl || !dicePipsEl) return;
-  const coords = CC.DICE_PIPS[face] || CC.DICE_PIPS[5];
+  const coords = DICE_PIPS[face] || DICE_PIPS[5];
   const svgNS = 'http://www.w3.org/2000/svg';
   dicePipsEl.replaceChildren(...coords.map(([cx, cy]) => {
     const c = document.createElementNS(svgNS, 'circle');
@@ -2590,7 +2433,7 @@ randomBtnEl?.addEventListener('click', () => {
   const picker = getRandomPickerForHeader(entry.name);
   if (!picker) return;
 
-  const nextFace = CC.nextDieFace(currentDieFace);
+  const nextFace = nextDieFace(currentDieFace);
   currentDieFace = nextFace;
   clearTimeout(diceSwapTimer);
   const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -2933,20 +2776,19 @@ function restoreStateFromUrl({ isInitial = false } = {}) {
       renderActive({ syncUrl: false, historyMode: 'none' });
     }
   } else if (pathHeader || paramHeader) {
-    const targetHeader = (paramHeader || pathHeader).toLowerCase();
+    const targetHeader = resolveHeaderName(pathHeader || paramHeader);
     const initialVal = paramValue !== null ? paramValue : (HEADER_DEFAULTS[targetHeader] || '');
     switchToSingleHeader(targetHeader, initialVal, { syncUrl: false, historyMode: 'none' });
-  } else if (paramValue && paramValue !== CC.DEFAULT_HEADER) {
+  } else if (paramValue && paramValue !== DEFAULT_HEADER) {
     loadRawBlock(paramValue, { syncUrl: false, historyMode: 'none' });
   } else if (isInitial) {
     // Hydrate pre-rendered default Cache-Control plate without DOM thrash
-    const { tokens } = CC.parseHeader(CC.DEFAULT_HEADER);
-    CC.markDiagnostics(tokens);
+    const { tokens } = analyzeHeader('cache-control', DEFAULT_HEADER);
     currentTokens = tokens;
-    recordHistory(CC.DEFAULT_HEADER, { anchor: CC.DEFAULT_HEADER.length, focus: CC.DEFAULT_HEADER.length });
+    recordHistory(DEFAULT_HEADER, { anchor: DEFAULT_HEADER.length, focus: DEFAULT_HEADER.length });
     layoutDiagram();
   } else {
-    switchToSingleHeader('cache-control', CC.DEFAULT_HEADER, { syncUrl: false, historyMode: 'none' });
+    switchToSingleHeader('cache-control', DEFAULT_HEADER, { syncUrl: false, historyMode: 'none' });
   }
 }
 

@@ -27,12 +27,12 @@ import { fileURLToPath } from 'node:url';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, '..');
 const SQL_PATH = join(__dirname, 'cache-control-stats.sql');
-const APP_JS_PATH = join(REPO_ROOT, 'app.js');
+const APP_JS_PATH = join(REPO_ROOT, 'lib', 'cache-control.mjs');
 const INDEX_HTML_PATH = join(REPO_ROOT, 'index.html');
 const STATS_JSON_PATH = join(REPO_ROOT, 'data', 'archive-stats.json');
 
-const START_MARKER = '  // <archive-stats:start>';
-const END_MARKER = '  // <archive-stats:end>';
+const START_MARKER = '// <archive-stats:start>';
+const END_MARKER = '// <archive-stats:end>';
 
 const BYTES_PER_TIB = 2 ** 40;
 const USD_PER_TIB = 6.25;
@@ -236,40 +236,40 @@ function escapeSingleQuoted(str) {
 }
 
 export function renderAppJsBlock(stats) {
-  const bankLines = stats.bank.map((val) => `    '${escapeSingleQuoted(val)}',`).join('\n');
+  const bankLines = stats.bank.map((val) => `  '${escapeSingleQuoted(val)}',`).join('\n');
   const exactEntries = Object.entries(stats.exact)
-    .map(([k, v]) => `      '${k}': '${v}',`)
+    .map(([k, v]) => `    '${k}': '${v}',`)
     .join('\n');
   const directiveEntries = Object.entries(stats.directives)
-    .map(([k, v]) => `      '${k}': '${v}',`)
+    .map(([k, v]) => `    '${k}': '${v}',`)
     .join('\n');
   const maxAgeEntries = Object.entries(stats.maxAge)
-    .map(([k, v]) => `      ${k}: '${v}',`)
+    .map(([k, v]) => `    ${k}: '${v}',`)
     .join('\n');
 
   return [
     START_MARKER,
-    `  // Top ${stats.bank.length} real-world Cache-Control values observed in the ${stats.label} HTTP Archive crawl`,
-    '  const ARCHIVE_STATS = Object.freeze({',
-    `    date: '${stats.date}',`,
-    `    label: '${stats.label}',`,
-    `    client: '${stats.client}',`,
-    `    source: '${stats.source}',`,
-    `    totalResponses: ${stats.totalResponses},`,
-    '    exact: Object.freeze({',
+    `// Top ${stats.bank.length} real-world Cache-Control values observed in the ${stats.label} HTTP Archive crawl`,
+    'const ARCHIVE_STATS = Object.freeze({',
+    `  date: '${stats.date}',`,
+    `  label: '${stats.label}',`,
+    `  client: '${stats.client}',`,
+    `  source: '${stats.source}',`,
+    `  totalResponses: ${stats.totalResponses},`,
+    '  exact: Object.freeze({',
     exactEntries,
-    '    }),',
-    '    directives: Object.freeze({',
+    '  }),',
+    '  directives: Object.freeze({',
     directiveEntries,
-    '    }),',
-    '    maxAge: Object.freeze({',
+    '  }),',
+    '  maxAge: Object.freeze({',
     maxAgeEntries,
-    '    }),',
-    '  });',
+    '  }),',
+    '});',
     '',
-    '  const REAL_WORLD_BANK = [',
+    'const REAL_WORLD_BANK = [',
     bankLines,
-    '  ];',
+    '];',
     END_MARKER,
   ].join('\n');
 }
@@ -278,7 +278,7 @@ export function updateAppJsContent(content, stats) {
   const startIdx = content.indexOf(START_MARKER);
   const endIdx = content.indexOf(END_MARKER);
   if (startIdx === -1 || endIdx === -1 || endIdx < startIdx) {
-    throw new Error(`Could not locate ${START_MARKER} ... ${END_MARKER} markers in app.js`);
+    throw new Error(`Could not locate ${START_MARKER} ... ${END_MARKER} markers in lib/cache-control.mjs`);
   }
   const before = content.slice(0, startIdx);
   const after = content.slice(endIdx + END_MARKER.length);
@@ -468,7 +468,7 @@ function main() {
   mkdirSync(dirname(STATS_JSON_PATH), { recursive: true });
   writeFileSync(STATS_JSON_PATH, `${JSON.stringify(stats, null, 2)}\n`, 'utf8');
 
-  // Update app.js
+  // Update lib/cache-control.mjs
   const appJs = readFileSync(APP_JS_PATH, 'utf8');
   const nextAppJs = updateAppJsContent(appJs, stats);
   if (nextAppJs !== appJs) {
@@ -488,7 +488,7 @@ function main() {
 
   console.log(`Updated HTTP Archive stats to ${stats.label} (${stats.date}, ${stats.totalResponses.toLocaleString('en')} responses).`);
   console.log(`  data/archive-stats.json`);
-  console.log(`  app.js`);
+  console.log(`  lib/cache-control.mjs`);
   console.log(`  index.html`);
 }
 

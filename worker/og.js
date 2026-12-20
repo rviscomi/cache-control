@@ -6,9 +6,7 @@ import hanken400 from "@fontsource/hanken-grotesk/files/hanken-grotesk-latin-400
 import hanken500 from "@fontsource/hanken-grotesk/files/hanken-grotesk-latin-500-normal.woff";
 import hanken600 from "@fontsource/hanken-grotesk/files/hanken-grotesk-latin-600-normal.woff";
 import { analyzeForMeta, resolveHeaderName } from "./meta.mjs";
-import app from "../app.js";
-
-const { buildTimelineTracks } = app;
+import { buildTimelineTracks } from "../lib/cache-control.mjs";
 
 const COLORS = {
   bg: "#141412",
@@ -639,23 +637,11 @@ function buildWrappedPlate(tokens, synthesis, sep = ", ", timelineOptions = null
 
 export async function renderOgPng(rawHeader, headerName = "cache-control") {
   const lower = resolveHeaderName(headerName);
-  const { canonical, segments, tokens, synthesis } = analyzeForMeta(rawHeader, lower);
-
-  const isCacheControlLike =
-    lower === "cache-control" ||
-    lower === "cdn-cache-control" ||
-    lower === "cloudflare-cdn-cache-control" ||
-    lower === "surrogate-control";
-  const timelineOptions = isCacheControlLike
-    ? { scope: lower === "cache-control" ? "all" : "cdn", headerName: lower }
-    : null;
+  const { canonical, delimiter: sep, segments, tokens, synthesis, timelineOptions } = analyzeForMeta(rawHeader, lower);
 
   const fullText = buildDisplayText(segments);
   const useBrackets = tokens.length >= 1 && tokens.length <= 3 && fullText.length <= 52;
 
-  const sep = ["set-cookie", "cookie", "content-security-policy", "content-security-policy-report-only", "strict-transport-security"].includes(lower)
-    ? "; "
-    : ", ";
   const bracketPlate = useBrackets ? buildBracketPlate(segments, tokens, synthesis) : null;
   const content = bracketPlate || buildWrappedPlate(tokens, synthesis, sep, timelineOptions);
 

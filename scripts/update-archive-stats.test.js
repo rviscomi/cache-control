@@ -45,7 +45,7 @@ describe('update-archive-stats', () => {
     assert.ok(estimateCostUsd(1094713344) < 0.01);
   });
 
-  it('transforms a BigQuery row and updates app.js and index.html cleanly', async () => {
+  it('transforms a BigQuery row and updates lib/cache-control.mjs and index.html cleanly', async () => {
     const { transformQueryRow, updateAppJsContent, updateIndexHtmlContent } = await loadUpdater();
 
     const row = {
@@ -89,7 +89,7 @@ describe('update-archive-stats', () => {
     assert.equal(stats.bank.length, 2);
 
     const repoRoot = join(__dirname, '..');
-    const appJs = readFileSync(join(repoRoot, 'app.js'), 'utf8');
+    const appJs = readFileSync(join(repoRoot, 'lib', 'cache-control.mjs'), 'utf8');
     const updatedAppJs = updateAppJsContent(appJs, stats);
     assert.match(updatedAppJs, /date: '2027-01-01'/);
     assert.match(updatedAppJs, /label: 'Jan 2027'/);

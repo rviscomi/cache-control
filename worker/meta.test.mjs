@@ -147,16 +147,15 @@ describe("worker/meta", () => {
   });
 
   it("routes surrogate-control and CDN cache-control headers with cdn scope options", () => {
-    const metaSrc = readFileSync(join(__dirname, "meta.mjs"), "utf8");
-    assert.match(metaSrc, /lower === "surrogate-control"/);
-    assert.match(metaSrc, /scope:\s*lower === "cache-control" \? "all" : "cdn"/);
-    assert.match(metaSrc, /parseHeader\(safeValue,\s*ccOptions\)/);
-    assert.match(metaSrc, /markDiagnostics\(tokens,\s*ccOptions\)/);
-    assert.match(metaSrc, /synthesize\(tokens,\s*ccOptions\)/);
+    const surrogate = analyzeForMeta("max-age=3600", "surrogate-control");
+    assert.equal(surrogate.canonical, "Surrogate-Control");
+    assert.deepEqual(surrogate.timelineOptions, { scope: "cdn", headerName: "surrogate-control" });
+    assert.ok(surrogate.tokens.length >= 1);
+    assert.match(surrogate.synthesis.summary, /CDN|shared/i);
 
-    const analyzed = analyzeForMeta("max-age=3600", "surrogate-control");
-    assert.equal(analyzed.canonical, "Surrogate-Control");
-    assert.ok(analyzed.tokens.length >= 1);
+    const cdn = analyzeForMeta("max-age=600", "cdn-cache-control");
+    assert.equal(cdn.canonical, "CDN-Cache-Control");
+    assert.deepEqual(cdn.timelineOptions, { scope: "cdn", headerName: "cdn-cache-control" });
   });
 });
 
@@ -260,8 +259,12 @@ describe("worker/og and worker/index invariants", () => {
     assert.match(ogSrc, /showScopeLabels && track\.scope/);
     assert.match(ogSrc, /flexGrow:\s*Math\.max\(1,\s*seg\.widthPct \|\| 0\)/);
     assert.doesNotMatch(ogSrc, /justifyContent:\s*"space-between",\s*width:\s*barWidth/);
-    assert.match(ogSrc, /lower === "surrogate-control"/);
-    assert.match(ogSrc, /scope:\s*lower === "cache-control" \? "all" : "cdn"/);
+    const surrogateRes = analyzeForMeta("max-age=600", "surrogate-control");
+    assert.deepEqual(surrogateRes.timelineOptions, { scope: "cdn", headerName: "surrogate-control" });
+    assert.equal(surrogateRes.delimiter, ", ");
+    const cspRes = analyzeForMeta("default-src 'self'", "csp");
+    assert.equal(cspRes.delimiter, "; ");
+    assert.equal(cspRes.timelineOptions, null);
   });
 
   it("worker/index.js enforces canonical redirects, security headers, path precedence, Object.hasOwn guards, and safe /og.png", () => {

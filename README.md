@@ -45,7 +45,7 @@ npm test
 
 ## Updating HTTP Archive stats
 
-The contextual `Fact:` lines and the `Random` button's 100-entry `REAL_WORLD_BANK` are powered by HTTP Archive data stored in `data/archive-stats.json` and embedded into `app.js` and `index.html` (preserving the zero-build-step runtime).
+The contextual `Fact:` lines and the `Random` button's 100-entry `REAL_WORLD_BANK` are powered by HTTP Archive data stored in `data/archive-stats.json` and embedded into `lib/cache-control.mjs` and `index.html` (preserving the zero-build-step runtime).
 
 ### Local commands
 
@@ -58,7 +58,7 @@ npm run stats:check
 # Validate SQL and print projected bytes/USD cost without writing (free)
 npm run stats:dry-run
 
-# Fetch the latest sample crawl (~1.1 GB, < $0.01) and update data/archive-stats.json, app.js, and index.html
+# Fetch the latest sample crawl (~1.1 GB, < $0.01) and update data/archive-stats.json, lib/cache-control.mjs, and index.html
 npm run stats:update
 ```
 
@@ -77,7 +77,9 @@ To enable the workflow in GitHub:
 
 - `index.html`: Page shell, pre-rendered default state, and Open Graph tags
 - `styles.css`: Adaptive light/dark typography, semantic colors, and responsive layout
-- `app.js`: RFC 9111 parser, diagnostics, plain-English synthesizer, SVG bracket layout, and live editor
+- `lib/headers.mjs`: unified header registry (aliases, routes, defaults, presets, banks, roles) and analysis pipeline
+- `lib/cache-control.mjs`: RFC 9111 parser, diagnostics, plain-English synthesizer, lifecycle timeline, and HTTP Archive facts
+- `headers-app.mjs`: browser UI controller, SVG bracket layout, multi-header sheet, and live editor
 - `app.test.js`: Parser, diagnostic, timeline, and synthesis unit tests
 - `worker/index.js`: Cloudflare Worker handling `HTMLRewriter` social metadata and `/og.png` caching
 - `worker/og.js`: Dynamic `1200x630` PNG renderer (Satori + resvg-wasm) with adaptive bracket/wrapped layouts

@@ -1,4 +1,4 @@
-import app from "../app.js";
+import { DEFAULT_HEADER } from "../lib/cache-control.mjs";
 import {
   ORIGIN,
   PATH_TO_HEADER,
@@ -10,7 +10,6 @@ import {
 import { redactHeaderValue } from "../lib/redact.mjs";
 import { renderOgPng } from "./og.js";
 
-const { DEFAULT_HEADER } = app;
 const HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 
 function addSecurityHeaders(headers) {
