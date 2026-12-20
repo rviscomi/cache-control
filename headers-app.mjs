@@ -2089,8 +2089,6 @@ headerSwitcherEl.addEventListener('click', (e) => {
   } else if (item.dataset.switchAction === 'multi-sample') {
     loadRawBlock(SAMPLE_MULTI_RESPONSE, { syncUrl: true, historyMode: 'push' });
     announce('Loaded multi-header HTTP response example.');
-  } else if (item.dataset.switchAction === 'open-raw') {
-    openRawDialog();
   }
 });
 
