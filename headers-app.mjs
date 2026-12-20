@@ -2193,6 +2193,9 @@ headerSwitcherEl.addEventListener('keydown', (e) => {
   }
 });
 
+// Intentionally uses disclosure <nav> + manual arrow-key convenience instead of
+// focusgroup="menu nomemory", because Chrome 159 leaves <a href> items as role="link"
+// inside role="menu". See https://github.com/GoogleChrome/modern-web-guidance-src/issues/3873
 headerSwitcherMenuEl?.addEventListener('keydown', (event) => {
   if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
   const items = Array.from(headerSwitcherMenuEl.querySelectorAll('a[href], button'))

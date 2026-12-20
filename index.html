@@ -81,6 +81,9 @@
     </header>
 
     <div id="header-switcher" popover="auto" class="header-switcher">
+      <!-- Intentionally uses a disclosure <nav> instead of focusgroup="menu nomemory":
+           Chrome 159 leaves <a href> children as role="link" inside role="menu".
+           See https://github.com/GoogleChrome/modern-web-guidance-src/issues/3873 -->
       <nav class="switcher-menu" aria-label="Switch HTTP header">
         <a href="/cache-control" class="switcher-item" data-switch-header="cache-control">
           <span class="switcher-name">Cache-Control</span>
