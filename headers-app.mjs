@@ -16,7 +16,6 @@ import {
   DICE_PIPS,
   nextDieFace,
   createRandomHeaderPicker,
-  getInlineDirectiveRole,
 } from './lib/cache-control.mjs';
 import {
   PATH_TO_HEADER,
@@ -1437,7 +1436,6 @@ function renderRichText(el, text, tokens, { family = 'other', headerName = '' } 
     family,
     headerName,
     tokens,
-    resolveCacheControlRole: getInlineDirectiveRole,
   });
   for (const part of parts) {
     if (part.type === 'text') {
