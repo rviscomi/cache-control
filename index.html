@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-headers-v2="true">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -65,7 +65,7 @@
         </div>
         <span class="topbar-separator" role="separator" aria-orientation="vertical"></span>
         <span class="copy">
-          <button type="button" id="copy-link-btn" class="text-action text-action-share copy-button" command="--copy-link" commandfor="header-input" title="Copy link">
+          <button type="button" class="text-action text-action-share copy-button" command="--copy-link" commandfor="header-input" title="Copy link">
             <svg class="btn-icon icon-link" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M6.75 9.25a3 3 0 0 0 4.24 0l1.76-1.76a3 3 0 0 0-4.24-4.24L7.5 4.25"/>
               <path d="M9.25 6.75a3 3 0 0 0-4.24 0L3.25 8.51a3 3 0 0 0 4.24 4.24L8.5 11.75"/>
@@ -156,14 +156,14 @@
 
     <main id="main" class="stage">
       <section class="response-sheet" id="response-sheet" aria-label="HTTP response headers" hidden>
-        <div class="response-toolbar" id="response-toolbar">
+        <div class="response-toolbar">
           <div class="group-filters" id="group-filters" role="group" aria-label="Filter header groups"></div>
           <button type="button" id="multi-exit-btn" class="multi-exit-btn" aria-label="Exit multi-header response">Exit</button>
         </div>
         <div class="response-groups" id="response-groups"></div>
       </section>
 
-      <section class="explainer" id="header-panel">
+      <section class="explainer">
         <div class="header-editor" id="header-editor">
           <span id="header-input-label" class="visually-hidden">Cache-Control header value</span>
           <div
@@ -175,7 +175,6 @@
             aria-multiline="false"
             aria-invalid="false"
             aria-describedby="synthesis-text synthesis-use"
-            tabindex="0"
             spellcheck="false"
             autocorrect="off"
             autocapitalize="off"
@@ -215,7 +214,7 @@
           </ol>
         </div>
 
-        <div class="synthesis-block" id="synthesis-block">
+        <div class="synthesis-block">
           <hr class="synthesis-rule" aria-hidden="true">
           <p class="synthesis-text" id="synthesis-text">Cached by browsers and CDNs for 1 hour, then served stale for up to 1 day while revalidating.</p>
           <p class="synthesis-use" id="synthesis-use">Best for CDN-cached HTML, feeds, or unhashed media where briefly serving stale content is acceptable.</p>
@@ -284,7 +283,7 @@
   <dialog id="raw-dialog" class="raw-dialog" closedby="any" aria-labelledby="raw-dialog-title">
     <form method="dialog" class="raw-dialog-form" id="raw-dialog-form">
       <div class="raw-dialog-head">
-        <h1 id="raw-dialog-title" class="raw-dialog-title">Paste HTTP response headers</h1>
+        <h2 id="raw-dialog-title" class="raw-dialog-title">Paste HTTP response headers</h2>
         <button type="button" id="raw-dialog-close" class="raw-dialog-close" aria-label="Close">×</button>
       </div>
       <p id="raw-dialog-hint" class="raw-dialog-hint">Paste output from <code>curl -I</code> or DevTools. Related headers are grouped automatically to surface cross-header interplay.</p>

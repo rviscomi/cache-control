@@ -77,7 +77,7 @@ This document defines the Core User Journeys and the device/preference QA matrix
   7. Click `Exit` (`#multi-exit-btn`) and verify return to single-header mode.
 
 ### CUJ-6: Shareable Links, Secret Redaction, and Open Graph Cards
-- **Entry points**: `#copy-link-btn` and `/og.png`
+- **Entry points**: `.copy-button` (`button[command="--copy-link"]`) and `/og.png`
 - **User goal**: Copy a clean, safe shareable URL without leaking sensitive tokens, and get accurate social preview cards.
 - **Steps**:
   1. On `Set-Cookie` with a realistic secret token (e.g., `__Host-sid=a1b2c3d4e5f6a7b8c9d0; Path=/; Secure; HttpOnly; SameSite=Lax`), click `Copy link`.
