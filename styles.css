@@ -717,6 +717,13 @@ html[data-custom-loading] .explainer {
   display: none;
 }
 
+/* Prevent flashing the unpositioned grid fallback before JS draws desktop brackets */
+@media (min-width: 760px) {
+  html[data-brackets-pending] .diagram-shell[data-mode="brackets"]:not([data-positioned="true"]) .annotations {
+    visibility: hidden;
+  }
+}
+
 .diagram-shell[data-mode="brackets"]:not([data-positioned="true"]) .annotations {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(185px, 250px));

@@ -1592,6 +1592,7 @@ function layoutDiagram() {
   }
 
   diagramShellEl.dataset.mode = 'brackets';
+  diagramShellEl.dataset.positioned = 'true';
   explainerEl.dataset.layout = 'brackets';
   const shellRect = diagramShellEl.getBoundingClientRect();
   const shellWidth = shellRect.width;
@@ -1691,7 +1692,6 @@ function layoutDiagram() {
   const finalHeight = Math.max(210, Math.ceil(maxBottom));
   diagramSvgEl.setAttribute('height', String(finalHeight));
   diagramShellEl.style.height = `${finalHeight}px`;
-  diagramShellEl.dataset.positioned = 'true';
 }
 
 function scheduleLayout() {
@@ -2731,7 +2731,7 @@ function restoreStateFromUrl({ isInitial = false } = {}) {
     CC.markDiagnostics(tokens);
     currentTokens = tokens;
     recordHistory(CC.DEFAULT_HEADER, { anchor: CC.DEFAULT_HEADER.length, focus: CC.DEFAULT_HEADER.length });
-    scheduleLayout();
+    layoutDiagram();
   } else {
     switchToSingleHeader('cache-control', CC.DEFAULT_HEADER, { syncUrl: false, historyMode: 'none' });
   }
@@ -2745,4 +2745,5 @@ try {
   restoreStateFromUrl({ isInitial: true });
 } finally {
   delete document.documentElement.dataset.customLoading;
+  delete document.documentElement.dataset.bracketsPending;
 }
