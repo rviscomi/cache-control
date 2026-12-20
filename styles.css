@@ -1765,14 +1765,6 @@ html[data-custom-loading] .explainer {
   white-space: normal;
 }
 
-.switcher-hint {
-  margin: 0.5rem 0.6rem 0.25rem;
-  font-size: 0.75rem;
-  line-height: 1.4;
-  color: var(--ink-muted);
-  text-wrap: pretty;
-}
-
 /* Multi-header vertical annotated response sheet */
 .page[data-mode="multi"] .brand-colon {
   display: none;

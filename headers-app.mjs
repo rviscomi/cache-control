@@ -80,6 +80,8 @@ const HEADER_DEFAULTS = {
   'set-cookie': DEFAULT_SET_COOKIE,
   'content-security-policy': "default-src 'self'; script-src 'self' 'report-sample'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'",
   'strict-transport-security': 'max-age=63072000; includeSubDomains; preload',
+  'permissions-policy': 'camera=(), microphone=(), geolocation=(self)',
+  'referrer-policy': 'strict-origin-when-cross-origin',
 };
 
 const PATH_TO_HEADER = {
