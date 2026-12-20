@@ -916,9 +916,19 @@ html[data-custom-loading] .explainer {
   min-height: 1.5em;
 }
 
+@media (min-width: 760px) {
+  .explainer[data-layout="ledger"] .header-editor {
+    max-width: min(56rem, 100%);
+  }
+
+  .explainer[data-layout="ledger"] .header-input {
+    font-size: clamp(1.25rem, 0.85rem + 1.1vw, 1.85rem);
+  }
+}
+
 .explainer[data-layout="ledger"] .token {
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   text-decoration: underline;
   text-decoration-thickness: 1.5px;
   text-underline-offset: 0.24em;
