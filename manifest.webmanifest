@@ -1,0 +1,40 @@
+{
+  "name": "HTTP Headers Explainer",
+  "short_name": "HTTP Headers",
+  "description": "Paste any HTTP response header or curl -I block to see what each directive does in plain English.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#fafaf4",
+  "theme_color": "#fafaf4",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='96' fill='%23fafaf4'/%3E%3Cpath d='M96 192v128h320V192M256 320v96' fill='none' stroke='%2316654e' stroke-width='36' stroke-linecap='square'/%3E%3Ccircle cx='256' cy='432' r='36' fill='%2316654e'/%3E%3C/svg%3E",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Cache-Control",
+      "short_name": "Cache-Control",
+      "url": "/cache-control"
+    },
+    {
+      "name": "Set-Cookie",
+      "short_name": "Set-Cookie",
+      "url": "/set-cookie"
+    },
+    {
+      "name": "Content-Security-Policy",
+      "short_name": "CSP",
+      "url": "/csp"
+    },
+    {
+      "name": "Strict-Transport-Security",
+      "short_name": "HSTS",
+      "url": "/hsts"
+    }
+  ]
+}

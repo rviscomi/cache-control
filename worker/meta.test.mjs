@@ -1,5 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import {
   ORIGIN,
   MAX_HEADER_INPUT_LEN,
@@ -10,7 +12,15 @@ import {
   buildMetaForHeader,
 } from "./meta.mjs";
 import { buildOgTree, buildTimelineBar } from "./og-layout.mjs";
-import { createWorkerHandler } from "./router.mjs";
+import {
+  createWorkerHandler,
+  INLINE_BOOTSTRAP_HASH,
+  DOCUMENT_CSP,
+  DOCUMENT_CACHE_CONTROL,
+} from "./router.mjs";
+import { analyzeHeader } from "../lib/headers.mjs";
+import { parseRawHttpHeaders } from "../lib/http-parser.mjs";
+import { analyzeResponseInterplay } from "../lib/interplay.mjs";
 import {
   looksLikeSecret,
   redactSetCookieHeader,
@@ -364,7 +374,48 @@ describe("worker/router behavioral tests", () => {
     const res = await handler(new Request(`${ORIGIN}/hsts?h=csp`));
     assert.equal(res.status, 200);
     assert.equal(res.headers.get("Referrer-Policy"), "strict-origin-when-cross-origin");
+    assert.equal(res.headers.get("Content-Security-Policy"), DOCUMENT_CSP);
+    assert.equal(res.headers.get("Cache-Control"), DOCUMENT_CACHE_CONTROL);
     assert.equal(rewrittenMetas.length, 1);
     assert.match(rewrittenMetas[0].title, /^Strict-Transport-Security:/);
+  });
+
+  it("matches INLINE_BOOTSTRAP_HASH cryptographically to index.html and passes self-dogfooding with zero warnings or errors", async () => {
+    const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+    const match = html.match(/<script>([\s\S]*?)<\/script>/);
+    assert.ok(match, "Expected inline bootstrap <script> in index.html");
+    const computed = `sha256-${createHash("sha256").update(match[1], "utf8").digest("base64")}`;
+    assert.equal(INLINE_BOOTSTRAP_HASH, computed);
+
+    const { handler } = makeTestHarness();
+    const res = await handler(new Request(`${ORIGIN}/`));
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("Cache-Control"), DOCUMENT_CACHE_CONTROL);
+    assert.equal(res.headers.get("Cross-Origin-Resource-Policy"), "same-origin");
+    assert.equal(res.headers.get("Cross-Origin-Opener-Policy"), "same-origin");
+    assert.equal(res.headers.get("Strict-Transport-Security"), "max-age=63072000; includeSubDomains; preload");
+
+    // Dogfooding check: feed our own live document response headers through our own analyzers!
+    const rawLines = ["HTTP/2 200"];
+    res.headers.forEach((value, name) => {
+      rawLines.push(`${name}: ${value}`);
+    });
+    const parsed = parseRawHttpHeaders(rawLines.join("\n"));
+    for (const entry of parsed.entries) {
+      const analysis = analyzeHeader(entry.name, entry.value);
+      const badTokens = analysis.tokens.filter((t) => t.invalid || t.warn || t.diagnostic === "error" || t.diagnostic === "warning");
+      assert.deepEqual(badTokens, [], `Expected zero warnings/errors on self header ${entry.canonicalName}: ${entry.value}`);
+    }
+    const interplay = analyzeResponseInterplay(parsed.entries);
+    assert.equal(interplay.headerValidations.length, 0, `Expected zero interplay warnings/errors on self headers: ${JSON.stringify(interplay.headerValidations)}`);
+
+    // Verify /og.png exposes cross-origin CORP so social crawlers can embed it
+    const ogRes = await handler(new Request(`${ORIGIN}/og.png`));
+    assert.equal(ogRes.headers.get("Cross-Origin-Resource-Policy"), "cross-origin");
+
+    // Verify _headers configures immutable caching for fonts and nosniff for static assets
+    const staticHeaders = readFileSync(new URL("../_headers", import.meta.url), "utf8");
+    assert.match(staticHeaders, /\/fonts\/\*[\s\S]*Cache-Control:\s*public,\s*max-age=31536000,\s*immutable/);
+    assert.match(staticHeaders, /X-Content-Type-Options:\s*nosniff/);
   });
 });

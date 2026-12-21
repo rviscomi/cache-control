@@ -9,6 +9,7 @@ import {
   classifyHeaderGroup,
   parseRawHttpHeaders,
   serializeHttpHeaders,
+  validateRawHeaderInput,
 } from './lib/http-parser.mjs';
 import {
   DEFAULT_HEADER,
@@ -28,6 +29,14 @@ import { tokenizeInlineDirectives, tokenizeInterplayMessage } from './lib/rich-t
 import { buildAppUrl, parseAppUrl } from './lib/url-state.mjs';
 import { createEntryHistoryStore } from './lib/session-state.mjs';
 import { resolveColumnPlacements } from './lib/bracket-layout.mjs';
+import { getHeaderQuickFix, getInterplayQuickFix } from './lib/quick-fixes.mjs';
+import {
+  getTimelineHorizonSeconds,
+  pctToSimulatedTime,
+  secondsToTrackPct,
+  describeTracksAtTime,
+} from './lib/timeline-sim.mjs';
+import { formatShortDuration } from './lib/duration.mjs';
 
 const SAMPLE_MULTI_RESPONSE = [
   'HTTP/2 200',
@@ -68,8 +77,10 @@ const keyRolesListEl = document.getElementById('key-roles-list');
 
 const responseSheetEl = document.getElementById('response-sheet');
 const groupFiltersEl = document.getElementById('group-filters');
+const multiCopyBtnEl = document.getElementById('multi-copy-btn');
 const multiExitBtnEl = document.getElementById('multi-exit-btn');
 const responseGroupsEl = document.getElementById('response-groups');
+const dropOverlayEl = document.getElementById('drop-overlay');
 
 const headerEditorEl = document.getElementById('header-editor');
 const headerInputLabelEl = document.getElementById('header-input-label');
@@ -169,12 +180,101 @@ const state = {
 };
 
 let currentTokens = [];
+let currentTimelineTracks = [];
 let urlSyncTimer = null;
 let layoutRafId = null;
 let isComposing = false;
 let currentDieFace = Number(diceIconEl?.dataset.face) || 5;
 let diceSwapTimer = null;
 const randomPickers = new Map();
+const reducedMotionMql = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+/**
+ * Run a discrete structural state update inside a native View Transition when
+ * supported and motion is allowed. Never used during keystroke typing.
+ *
+ * @param {() => void} updateFn
+ * @param {{ focusAfter?: (() => void) | null, morphPlateEl?: Element | null }} [options]
+ */
+function runViewTransition(updateFn, { focusAfter = null, morphPlateEl = null } = {}) {
+  // TODO(baseline/view-transitions): Remove startViewTransition feature check.
+  const canTransition =
+    typeof document.startViewTransition === 'function' &&
+    !reducedMotionMql.matches;
+
+  if (!canTransition) {
+    updateFn();
+    focusAfter?.();
+    return;
+  }
+
+  const plateNameEl = morphPlateEl?.querySelector('.plate-name') || null;
+  const plateValueEl = morphPlateEl?.querySelector('.plate-value') || null;
+  if (plateNameEl && plateValueEl) {
+    plateNameEl.style.viewTransitionName = 'plate-hero-name';
+    plateValueEl.style.viewTransitionName = 'plate-hero-value';
+  }
+
+  const transition = document.startViewTransition(() => {
+    if (plateNameEl) plateNameEl.style.viewTransitionName = '';
+    if (plateValueEl) plateValueEl.style.viewTransitionName = '';
+    updateFn();
+    if (plateNameEl && plateValueEl && state.mode === 'single') {
+      if (brandNameEl) brandNameEl.style.viewTransitionName = 'plate-hero-name';
+      if (headerInputEl) headerInputEl.style.viewTransitionName = 'plate-hero-value';
+    }
+    if (state.mode === 'single') {
+      if (layoutRafId !== null) {
+        cancelAnimationFrame(layoutRafId);
+        layoutRafId = null;
+      }
+      layoutDiagram();
+    }
+  });
+
+  transition.finished.finally(() => {
+    if (brandNameEl) brandNameEl.style.viewTransitionName = '';
+    if (headerInputEl) headerInputEl.style.viewTransitionName = '';
+    focusAfter?.();
+  });
+}
+
+function getResponseAgeSeconds() {
+  if (state.mode !== 'multi') return null;
+  const ageEntry = state.entries.find((e) => e.name === 'age');
+  if (!ageEntry || !/^\d+$/.test(ageEntry.value.trim())) return null;
+  const parsed = Number(ageEntry.value.trim());
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+}
+
+function createQuickFixButton(label, onApply) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'quick-fix-btn';
+
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('class', 'quick-fix-icon');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.5');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', 'M3.25 8.25h9.5M9 4.5l3.75 3.75L9 12');
+  svg.append(path);
+
+  const textSpan = document.createElement('span');
+  textSpan.textContent = label;
+  btn.append(textSpan, svg);
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    onApply();
+  });
+  return btn;
+}
 
 function getRandomPickerForHeader(headerName) {
   const { bank } = getHeaderDescriptor(headerName);
@@ -690,17 +790,33 @@ function renderPlateBody(plateEl, entry, analysis) {
         detail.textContent = detailText;
         copy.append(detail);
       }
-      if (analysis.synthesis.note) {
+      const quickFix = getHeaderQuickFix(entry.name, entry.value, analysis);
+      if (analysis.synthesis.note || quickFix) {
         const note = document.createElement('p');
         note.className = 'plate-note';
         note.id = noteId;
-        const noteText = analysis.synthesis.note.trim();
-        renderRichText(note, formatNotePrefix(noteText), analysis.tokens, {
-          family: analysis.family,
-          headerName: analysis.headerName,
-        });
-        const noteCite = createCitationEl(analysis.synthesis.noteSource);
-        if (noteCite) note.append(noteCite);
+        if (analysis.synthesis.note) {
+          const noteText = analysis.synthesis.note.trim();
+          renderRichText(note, formatNotePrefix(noteText), analysis.tokens, {
+            family: analysis.family,
+            headerName: analysis.headerName,
+          });
+          const noteCite = createCitationEl(analysis.synthesis.noteSource);
+          if (noteCite) note.append(noteCite);
+        } else {
+          note.append(document.createTextNode('Suggestion:'));
+        }
+        if (quickFix) {
+          note.append(document.createTextNode(' '), createQuickFixButton(quickFix.label, () => {
+            state.activeEntryId = entry.id;
+            entry.value = quickFix.nextValue;
+            recordHistory(entry.value, { anchor: entry.value.length, focus: entry.value.length });
+            updatePlateInPlace(plateEl, entry, { preserveSelection: false });
+            refreshResponseSheetInterplay();
+            syncUrl({ immediate: true, historyMode: 'replace' });
+            announce(quickFix.announcement);
+          }));
+        }
         copy.append(note);
         describedBy.push(noteId);
       }
@@ -739,7 +855,10 @@ function renderPlateBody(plateEl, entry, analysis) {
     frag.append(ol);
   }
 
-  if (analysis.synthesis.summary || analysis.synthesis.note) {
+  const quickFix = getHeaderQuickFix(entry.name, entry.value, analysis);
+  const suppressNote = shouldSuppressPlateNote(entry, state.entries, analysis.synthesis);
+  const showPlateNote = Boolean((analysis.synthesis.note && !suppressNote) || quickFix);
+  if (analysis.synthesis.summary || showPlateNote) {
     const synth = document.createElement('div');
     synth.className = 'plate-synthesis';
     if (analysis.synthesis.summary) {
@@ -750,18 +869,32 @@ function renderPlateBody(plateEl, entry, analysis) {
       synth.append(p);
       describedBy.push(summaryId);
     }
-    const suppressNote = shouldSuppressPlateNote(entry, state.entries, analysis.synthesis);
-    if (analysis.synthesis.note && !suppressNote) {
+    if (showPlateNote) {
       const note = document.createElement('p');
       note.className = 'plate-note';
       note.id = noteId;
-      const noteText = analysis.synthesis.note.trim();
-      renderRichText(note, formatNotePrefix(noteText), analysis.tokens, {
-        family: analysis.family,
-        headerName: analysis.headerName,
-      });
-      const noteCite = createCitationEl(analysis.synthesis.noteSource);
-      if (noteCite) note.append(noteCite);
+      if (analysis.synthesis.note && !suppressNote) {
+        const noteText = analysis.synthesis.note.trim();
+        renderRichText(note, formatNotePrefix(noteText), analysis.tokens, {
+          family: analysis.family,
+          headerName: analysis.headerName,
+        });
+        const noteCite = createCitationEl(analysis.synthesis.noteSource);
+        if (noteCite) note.append(noteCite);
+      } else {
+        note.append(document.createTextNode('Suggestion:'));
+      }
+      if (quickFix) {
+        note.append(document.createTextNode(' '), createQuickFixButton(quickFix.label, () => {
+          state.activeEntryId = entry.id;
+          entry.value = quickFix.nextValue;
+          recordHistory(entry.value, { anchor: entry.value.length, focus: entry.value.length });
+          updatePlateInPlace(plateEl, entry, { preserveSelection: false });
+          refreshResponseSheetInterplay();
+          syncUrl({ immediate: true, historyMode: 'replace' });
+          announce(quickFix.announcement);
+        }));
+      }
       synth.append(note);
       describedBy.push(noteId);
     }
@@ -771,7 +904,10 @@ function renderPlateBody(plateEl, entry, analysis) {
   if (analysis.timeline && analysis.timeline.length > 0) {
     const fig = document.createElement('figure');
     fig.className = 'timeline plate-timeline';
-    fig.append(buildTimelineFragment(analysis.timeline));
+    fig.append(buildTimelineFragment(analysis.timeline, {
+      ageSeconds: getResponseAgeSeconds(),
+      interactive: false,
+    }));
     frag.append(fig);
   }
 
@@ -929,6 +1065,19 @@ function renderGroupNotesInto(groupEl, findings) {
     textWrap.append(label, document.createTextNode(' '), msgSpan);
     const noteCite = createCitationEl(f.source);
     if (noteCite) textWrap.append(noteCite);
+    const interplayFix = getInterplayQuickFix(f, state.entries);
+    if (interplayFix) {
+      textWrap.append(document.createTextNode(' '), createQuickFixButton(interplayFix.label, () => {
+        runViewTransition(() => {
+          state.entries = interplayFix.apply(state.entries);
+          if (!state.entries.some((e) => e.id === state.activeEntryId) && state.entries.length > 0) {
+            state.activeEntryId = state.entries[0].id;
+          }
+          renderActive({ syncUrl: true, immediateUrl: true, historyMode: 'push' });
+        });
+        announce(interplayFix.announcement);
+      }));
+    }
     li.append(icon, textWrap);
     frag.append(li);
   }
@@ -1184,12 +1333,26 @@ function renderAnnotations(tokens) {
   }));
 }
 
-function buildTimelineFragment(tracks) {
+function buildTimelineFragment(tracks, { ageSeconds = null, interactive = false } = {}) {
   const frag = document.createDocumentFragment();
   const caption = document.createElement('figcaption');
   caption.className = 'visually-hidden';
   caption.textContent = 'Relative caching lifecycle';
   frag.append(caption);
+
+  const canScrub = interactive && getTimelineHorizonSeconds(tracks) > 0;
+  let readoutEl = null;
+  if (canScrub) {
+    readoutEl = document.createElement('div');
+    readoutEl.className = 'timeline-readout';
+    readoutEl.setAttribute('aria-live', 'off');
+    readoutEl.hidden = true;
+    frag.append(readoutEl);
+  }
+
+  const tracksWrap = document.createElement('div');
+  tracksWrap.className = 'timeline-tracks';
+  if (canScrub) tracksWrap.dataset.scrubbable = 'true';
 
   for (const track of tracks) {
     const row = document.createElement('div');
@@ -1198,6 +1361,9 @@ function buildTimelineFragment(tracks) {
     const scopeEl = document.createElement('span');
     scopeEl.className = 'timeline-scope';
     scopeEl.textContent = track.scope;
+
+    const barWrap = document.createElement('div');
+    barWrap.className = 'timeline-bar-wrap';
 
     const bar = document.createElement('ol');
     bar.className = 'timeline-bar';
@@ -1244,19 +1410,105 @@ function buildTimelineFragment(tracks) {
       bar.append(li);
     }
 
-    row.append(scopeEl, bar);
-    frag.append(row);
+    barWrap.append(bar);
+
+    if (ageSeconds !== null && !track.bypass && track.hasExplicitTtl) {
+      const agePct = secondsToTrackPct(track, ageSeconds);
+      if (agePct !== null) {
+        const clampedPin = Math.max(1, Math.min(99, agePct));
+        const pin = document.createElement('div');
+        pin.className = 'timeline-age-pin';
+        pin.style.setProperty('--pin-pos', `${clampedPin.toFixed(2)}%`);
+        if (clampedPin < 12) pin.dataset.edge = 'start';
+        else if (clampedPin > 88) pin.dataset.edge = 'end';
+        const pinLabel = document.createElement('span');
+        pinLabel.className = 'timeline-age-label';
+        pinLabel.textContent = `Age ${formatShortDuration(ageSeconds)}`;
+        const pinLine = document.createElement('span');
+        pinLine.className = 'timeline-age-line';
+        pinLine.setAttribute('aria-hidden', 'true');
+        pin.append(pinLabel, pinLine);
+        barWrap.append(pin);
+      }
+    }
+
+    row.append(scopeEl, barWrap);
+    tracksWrap.append(row);
   }
+
+  if (canScrub) {
+    const playhead = document.createElement('div');
+    playhead.className = 'timeline-playhead';
+    playhead.setAttribute('aria-hidden', 'true');
+    playhead.hidden = true;
+    tracksWrap.append(playhead);
+
+    const slider = document.createElement('input');
+    slider.type = 'range';
+    slider.className = 'timeline-scrubber';
+    slider.min = '0';
+    slider.max = '1000';
+    slider.step = '5';
+    slider.value = '0';
+    slider.setAttribute('aria-label', 'Simulate cache behavior over elapsed time');
+    tracksWrap.append(slider);
+  }
+
+  frag.append(tracksWrap);
   return frag;
 }
 
+function updateTimelineScrub(pct) {
+  if (!currentTimelineTracks.length) return;
+  const sim = pctToSimulatedTime(currentTimelineTracks, pct);
+  if (!sim) return;
+  const desc = describeTracksAtTime(currentTimelineTracks, sim.seconds);
+  if (!desc) return;
+
+  const readoutEl = timelineEl.querySelector('.timeline-readout');
+  const playheadEl = timelineEl.querySelector('.timeline-playhead');
+  const sliderEl = timelineEl.querySelector('.timeline-scrubber');
+  const clamped = Math.max(0, Math.min(100, pct));
+
+  timelineEl.dataset.scrubbing = 'true';
+  if (playheadEl) {
+    playheadEl.hidden = false;
+    playheadEl.style.setProperty('--playhead-pos', `${clamped.toFixed(2)}%`);
+  }
+  if (readoutEl) {
+    readoutEl.hidden = false;
+    readoutEl.textContent = desc.summary;
+  }
+  if (sliderEl) {
+    sliderEl.value = String(Math.round(clamped * 10));
+    sliderEl.setAttribute('aria-valuetext', desc.summary);
+  }
+  setActiveIndex(desc.activeIndices);
+}
+
+function clearTimelineScrub() {
+  delete timelineEl.dataset.scrubbing;
+  const readoutEl = timelineEl.querySelector('.timeline-readout');
+  const playheadEl = timelineEl.querySelector('.timeline-playhead');
+  if (readoutEl) {
+    readoutEl.hidden = true;
+    readoutEl.textContent = '';
+  }
+  if (playheadEl) {
+    playheadEl.hidden = true;
+  }
+  setActiveIndex(null);
+}
+
 function renderTimeline(tracks) {
+  currentTimelineTracks = Array.isArray(tracks) ? tracks : [];
+  delete timelineEl.dataset.scrubbing;
   if (!tracks || tracks.length === 0) {
     timelineEl.hidden = true;
     return;
   }
   timelineEl.hidden = false;
-  timelineEl.replaceChildren(buildTimelineFragment(tracks));
+  timelineEl.replaceChildren(buildTimelineFragment(tracks, { interactive: true }));
 }
 
 function createDiagnosticIcon(tone) {
@@ -1397,7 +1649,7 @@ function renderRichText(el, text, tokens, { family = 'other', headerName = '' } 
   }
 }
 
-function renderSynthesis(synthesis, { family = 'other', headerName = '', tokens = [] } = {}) {
+function renderSynthesis(synthesis, { family = 'other', headerName = '', tokens = [], quickFix = null } = {}) {
   synthesisTextEl.textContent = synthesis.summary || '';
   const citedLabels = new Set();
 
@@ -1418,14 +1670,33 @@ function renderSynthesis(synthesis, { family = 'other', headerName = '', tokens 
     synthesisUseEl.textContent = '';
   }
 
-  if (synthesis.note) {
+  if (synthesis.note || quickFix) {
     synthesisNoteEl.hidden = false;
-    const noteText = synthesis.note.trim();
-    const formatted = formatNotePrefix(noteText);
-    renderRichText(synthesisNoteEl, formatted, tokens, { family, headerName });
-    if (synthesis.noteSource && !citedLabels.has(synthesis.noteSource.label)) {
-      const noteCite = createCitationEl(synthesis.noteSource);
-      if (noteCite) synthesisNoteEl.append(noteCite);
+    if (synthesis.note) {
+      const noteText = synthesis.note.trim();
+      const formatted = formatNotePrefix(noteText);
+      renderRichText(synthesisNoteEl, formatted, tokens, { family, headerName });
+      if (synthesis.noteSource && !citedLabels.has(synthesis.noteSource.label)) {
+        const noteCite = createCitationEl(synthesis.noteSource);
+        if (noteCite) synthesisNoteEl.append(noteCite);
+      }
+    } else {
+      synthesisNoteEl.textContent = 'Fix available:';
+    }
+    if (quickFix) {
+      synthesisNoteEl.append(
+        document.createTextNode(' '),
+        createQuickFixButton(quickFix.label, () => {
+          const entry = getActiveEntry();
+          if (!entry) return;
+          runViewTransition(() => {
+            entry.value = quickFix.nextValue;
+            recordHistory(entry.value, { anchor: entry.value.length, focus: entry.value.length });
+            renderActive({ syncUrl: true, immediateUrl: true, historyMode: 'replace' });
+          });
+          announce(quickFix.announcement);
+        }),
+      );
     }
     synthesisFactEl.hidden = true;
   } else {
@@ -1819,10 +2090,12 @@ function renderActive({
   }
 
   renderAnnotations(analysis.tokens);
+  const quickFix = getHeaderQuickFix(entry.name, entry.value, analysis);
   renderSynthesis(analysis.synthesis, {
     family: analysis.family,
     headerName: analysis.headerName,
     tokens: analysis.tokens,
+    quickFix,
   });
   const describedBy = ['synthesis-text'];
   if (!synthesisUseEl.hidden && synthesisUseEl.textContent) describedBy.push('synthesis-use');
@@ -1861,10 +2134,33 @@ function loadRawBlock(rawText, {
   state.activeEntryId = targetEntry.id;
   clearHistory();
   for (const entry of parsed.entries) {
-    const h = getEntryHistory(entry.id);
-    h.undoStack.push({ value: entry.value, selection: { anchor: entry.value.length, focus: entry.value.length } });
+    historyStore.record(entry.id, entry.value, { anchor: entry.value.length, focus: entry.value.length });
   }
   renderActive({ syncUrl: shouldSync, immediateUrl: true, historyMode });
+}
+
+async function inspectCurrentPageHeaders() {
+  try {
+    const res = await fetch(`${window.location.origin}/`, {
+      method: 'HEAD',
+      cache: 'no-store',
+    });
+    const statusLine = `HTTP/2 ${res.status}${res.statusText ? ` ${res.statusText}` : ''}`;
+    const lines = [statusLine];
+    res.headers.forEach((value, name) => {
+      lines.push(`${canonicalHeaderName(name)}: ${value}`);
+    });
+    if (lines.length <= 1) {
+      announce('No response headers were exposed by this origin.');
+      return;
+    }
+    runViewTransition(() => {
+      loadRawBlock(lines.join('\n'), { syncUrl: true, historyMode: 'push' });
+    });
+    announce(`Loaded ${state.entries.length} live HTTP response headers from this page.`);
+  } catch {
+    announce('Could not fetch live response headers for this page.');
+  }
 }
 
 function switchToSingleHeader(headerName, valueOverride = null, { historyMode = 'push', syncUrl: shouldSync = true } = {}) {
@@ -2129,10 +2425,16 @@ headerSwitcherEl.addEventListener('click', (e) => {
       announce(`${getActiveEntry().canonicalName} is already active.`);
       return;
     }
-    switchToSingleHeader(targetName);
+    runViewTransition(() => {
+      switchToSingleHeader(targetName);
+    });
   } else if (item.dataset.switchAction === 'multi-sample') {
-    loadRawBlock(SAMPLE_MULTI_RESPONSE, { syncUrl: true, historyMode: 'push' });
+    runViewTransition(() => {
+      loadRawBlock(SAMPLE_MULTI_RESPONSE, { syncUrl: true, historyMode: 'push' });
+    });
     announce('Loaded multi-header HTTP response example.');
+  } else if (item.dataset.switchAction === 'inspect-self') {
+    inspectCurrentPageHeaders();
   }
 });
 
@@ -2197,13 +2499,15 @@ rawDialogSampleEl.addEventListener('click', () => {
 });
 rawDialogFormEl.addEventListener('submit', (e) => {
   const text = rawDialogInputEl.value.trim();
-  if (!text) {
+  const current = getActiveEntry();
+  const check = validateRawHeaderInput(text, { defaultHeader: current ? current.name : 'cache-control' });
+  if (!check.ok) {
     e.preventDefault();
     if (rawDialogErrorEl) {
       rawDialogErrorEl.textContent = '';
       rawDialogErrorEl.hidden = false;
       void rawDialogErrorEl.offsetWidth;
-      rawDialogErrorEl.textContent = 'Paste at least one HTTP header line before inspecting.';
+      rawDialogErrorEl.textContent = check.error;
       rawDialogInputEl.setAttribute('aria-invalid', 'true');
       rawDialogInputEl.setAttribute('aria-describedby', 'raw-dialog-error raw-dialog-hint');
     }
@@ -2211,7 +2515,9 @@ rawDialogFormEl.addEventListener('submit', (e) => {
     return;
   }
   clearRawDialogError();
-  loadRawBlock(text, { syncUrl: true, historyMode: 'push' });
+  runViewTransition(() => {
+    loadRawBlock(text, { syncUrl: true, historyMode: 'push' });
+  });
   announce(`Parsed ${state.entries.length} HTTP header${state.entries.length === 1 ? '' : 's'}.`);
 });
 
@@ -2263,23 +2569,53 @@ groupFiltersEl?.addEventListener('click', (e) => {
   selectGroupFilter(btn.dataset.group, { historyMode: 'push' });
 });
 
+let multiCopyResetTimer = null;
+multiCopyBtnEl?.addEventListener('click', async () => {
+  const serialized = serializeHttpHeaders(state.entries, state.statusLine);
+  try {
+    await navigator.clipboard.writeText(serialized);
+    clearTimeout(multiCopyResetTimer);
+    multiCopyBtnEl.textContent = 'Copied';
+    multiCopyBtnEl.dataset.copied = 'true';
+    announce(`Copied ${state.entries.length} HTTP headers to clipboard.`);
+    multiCopyResetTimer = setTimeout(() => {
+      multiCopyBtnEl.textContent = 'Copy headers';
+      delete multiCopyBtnEl.dataset.copied;
+    }, 1800);
+  } catch {
+    announce('Failed to copy headers.');
+  }
+});
+
 multiExitBtnEl?.addEventListener('click', () => {
   const active = getActiveEntry();
   const target = HEADER_DEFAULTS[active.name] ? active.name : 'cache-control';
-  switchToSingleHeader(target, active.name === target ? active.value : HEADER_DEFAULTS[target], { historyMode: 'push' });
-  window.scrollTo({ top: 0, behavior: 'instant' });
-  headerSwitcherBtnEl?.focus({ preventScroll: true });
+  runViewTransition(
+    () => {
+      switchToSingleHeader(target, active.name === target ? active.value : HEADER_DEFAULTS[target], { historyMode: 'push' });
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    },
+    { focusAfter: () => headerSwitcherBtnEl?.focus({ preventScroll: true }) },
+  );
 });
 
 // Delegated interactions inside the vertical annotated response sheet
 responseGroupsEl?.addEventListener('click', (e) => {
   const focusBtn = e.target.closest('.plate-focus-btn[data-focus-entry]');
   if (focusBtn) {
+    const plateEl = focusBtn.closest('.header-plate');
     const entry = state.entries.find((item) => item.id === focusBtn.dataset.focusEntry);
     if (entry) {
-      switchToSingleHeader(entry.name, entry.value, { historyMode: 'push' });
-      window.scrollTo({ top: 0, behavior: 'instant' });
-      headerInputEl?.focus({ preventScroll: true });
+      runViewTransition(
+        () => {
+          switchToSingleHeader(entry.name, entry.value, { historyMode: 'push' });
+          window.scrollTo({ top: 0, behavior: 'instant' });
+        },
+        {
+          morphPlateEl: plateEl,
+          focusAfter: () => headerInputEl?.focus({ preventScroll: true }),
+        },
+      );
     }
     return;
   }
@@ -2452,26 +2788,37 @@ presetsEl.addEventListener('click', (e) => {
   const btn = e.target.closest('.preset-btn');
   if (!btn) return;
   if (btn.dataset.switchHeader) {
-    switchToSingleHeader(btn.dataset.switchHeader, null, { historyMode: 'push' });
+    runViewTransition(() => {
+      switchToSingleHeader(btn.dataset.switchHeader, null, { historyMode: 'push' });
+    });
     return;
   }
   if (btn.dataset.switchAction === 'multi-sample') {
-    loadRawBlock(SAMPLE_MULTI_RESPONSE, { syncUrl: true, historyMode: 'push' });
+    runViewTransition(() => {
+      loadRawBlock(SAMPLE_MULTI_RESPONSE, { syncUrl: true, historyMode: 'push' });
+    });
     return;
   }
   if (btn.dataset.switchAction === 'exit-multi') {
     const active = getActiveEntry();
     const target = HEADER_DEFAULTS[active.name] ? active.name : 'cache-control';
-    switchToSingleHeader(target, active.name === target ? active.value : HEADER_DEFAULTS[target], { historyMode: 'push' });
-    window.scrollTo({ top: 0, behavior: 'instant' });
-    headerSwitcherBtnEl?.focus({ preventScroll: true });
+    runViewTransition(
+      () => {
+        switchToSingleHeader(target, active.name === target ? active.value : HEADER_DEFAULTS[target], { historyMode: 'push' });
+        window.scrollTo({ top: 0, behavior: 'instant' });
+      },
+      { focusAfter: () => headerSwitcherBtnEl?.focus({ preventScroll: true }) },
+    );
     return;
   }
   if (btn.dataset.value !== undefined) {
     const entry = getActiveEntry();
-    entry.value = btn.dataset.value;
-    recordHistory(entry.value, { anchor: entry.value.length, focus: entry.value.length });
-    renderActive({ syncUrl: true, historyMode: 'replace' });
+    if (entry.value.trim() === btn.dataset.value) return;
+    runViewTransition(() => {
+      entry.value = btn.dataset.value;
+      recordHistory(entry.value, { anchor: entry.value.length, focus: entry.value.length });
+      renderActive({ syncUrl: true, historyMode: 'replace' });
+    });
     announce(`Loaded preset: ${btn.textContent}`);
   }
 });
@@ -2509,9 +2856,11 @@ randomBtnEl?.addEventListener('click', () => {
     diceSwapTimer = setTimeout(() => { renderDiePips(nextFace); }, 140);
   }
   const picked = picker(entry.value);
-  entry.value = picked;
-  recordHistory(picked, { anchor: picked.length, focus: picked.length });
-  renderActive({ syncUrl: true });
+  runViewTransition(() => {
+    entry.value = picked;
+    recordHistory(picked, { anchor: picked.length, focus: picked.length });
+    renderActive({ syncUrl: true });
+  });
   announce(`Loaded ${entry.canonicalName} example: ${picked}`);
 });
 
@@ -2567,9 +2916,26 @@ headerInputEl.addEventListener('paste', (e) => {
     const pastedName = namedMatch[1].toLowerCase();
     const pastedVal = namedMatch[2].trim();
     const isUrlScheme = namedMatch[2].startsWith('//') || URL_SCHEMES.has(pastedName);
-    if (!isUrlScheme && state.mode === 'single' && pastedName !== getActiveEntry().name) {
-      switchToSingleHeader(pastedName, pastedVal);
-      return;
+    if (!isUrlScheme && state.mode === 'single') {
+      if (pastedName !== getActiveEntry().name) {
+        runViewTransition(() => {
+          switchToSingleHeader(pastedName, pastedVal);
+        });
+        return;
+      }
+      // Same header pasted with its "Header-Name: " prefix: strip the prefix cleanly
+      const cur = getHeaderValue();
+      const sel = getSelectionOffsets(headerInputEl);
+      const start = sel ? Math.min(sel.anchor, sel.focus) : 0;
+      const end = sel ? Math.max(sel.anchor, sel.focus) : cur.length;
+      if (cur.trim().length === 0 || (start === 0 && end >= cur.length)) {
+        const entry = getActiveEntry();
+        entry.value = pastedVal;
+        recordHistory(pastedVal, { anchor: pastedVal.length, focus: pastedVal.length });
+        renderActive({ syncUrl: true, preserveSelection: false });
+        setSelectionOffsets(headerInputEl, pastedVal.length, pastedVal.length);
+        return;
+      }
     }
   }
 
@@ -2655,10 +3021,32 @@ headerEditorEl.addEventListener('click', (e) => {
   }
 });
 
-// Keyboard shortcuts: Cmd/Ctrl+K to edit, Cmd/Ctrl+Z undo/redo
+// Keyboard shortcuts: Cmd/Ctrl+K to edit, Cmd/Ctrl+Z undo/redo, Cmd/Ctrl+Shift+C copy raw header, ? toggle Color Key
 document.addEventListener('keydown', (e) => {
   pendingPointerFocus = false;
   if (e.defaultPrevented || e.isComposing) return;
+  const target = e.target;
+  const inHeaderInput =
+    target === headerInputEl ||
+    (target instanceof Node && headerInputEl.contains(target)) ||
+    (target instanceof Element && Boolean(target.closest('.plate-value')));
+  const inOtherEditable = !inHeaderInput && target instanceof Element && (target.matches('input, textarea, select') || target.isContentEditable);
+
+  // Press "?" outside editable fields and open dialogs to toggle the Color Key popover
+  if (
+    e.key === '?' &&
+    !e.metaKey &&
+    !e.ctrlKey &&
+    !e.altKey &&
+    !inHeaderInput &&
+    !inOtherEditable &&
+    !rawDialogEl?.open
+  ) {
+    e.preventDefault();
+    keyBtnEl?.click();
+    return;
+  }
+
   const mod = e.metaKey || e.ctrlKey;
   if (!mod || e.altKey) return;
   const key = e.key.toLowerCase();
@@ -2678,17 +3066,103 @@ document.addEventListener('keydown', (e) => {
     selectAllHeader();
     return;
   }
-  const target = e.target;
-  const inHeaderInput =
-    target === headerInputEl ||
-    (target instanceof Node && headerInputEl.contains(target)) ||
-    (target instanceof Element && Boolean(target.closest('.plate-value')));
-  const inOtherEditable = !inHeaderInput && target instanceof Element && (target.matches('input, textarea, select') || target.isContentEditable);
+  if (e.shiftKey && key === 'c' && !inOtherEditable && !rawDialogEl?.open) {
+    e.preventDefault();
+    const copyBtn = document.querySelector('.copy-button');
+    const serialized = state.mode === 'multi'
+      ? serializeHttpHeaders(state.entries, state.statusLine)
+      : `${getActiveEntry().canonicalName}: ${getActiveEntry().value.trim()}`;
+    navigator.clipboard.writeText(serialized)
+      .then(() => {
+        if (copyBtn) reportCopy(copyBtn, true, 'Header copied');
+        announce(state.mode === 'multi' ? 'Copied all HTTP headers.' : `Copied ${getActiveEntry().canonicalName} header.`);
+      })
+      .catch(() => {
+        if (copyBtn) reportCopy(copyBtn, false);
+      });
+    return;
+  }
   if (inOtherEditable) return;
   if (key === 'z' && !e.shiftKey) {
     if (undoHistory()) e.preventDefault();
   } else if ((key === 'z' && e.shiftKey) || (key === 'y' && !e.shiftKey)) {
     if (redoHistory()) e.preventDefault();
+  }
+});
+
+// Global paste anywhere outside editable controls (Cmd/Ctrl+V loads pasted curl -I / headers immediately)
+document.addEventListener('paste', (e) => {
+  if (e.defaultPrevented || rawDialogEl?.open) return;
+  const target = e.target;
+  if (target instanceof Element && (target.matches('input, textarea, select') || target.isContentEditable || target.closest('[contenteditable]'))) {
+    return;
+  }
+  const rawPasted = (e.clipboardData?.getData('text/plain') || '').trim();
+  if (!rawPasted) return;
+  const current = getActiveEntry();
+  const check = validateRawHeaderInput(rawPasted, { defaultHeader: current ? current.name : 'cache-control' });
+  if (!check.ok) return;
+  e.preventDefault();
+  runViewTransition(() => {
+    loadRawBlock(rawPasted, { syncUrl: true, historyMode: 'push' });
+  });
+  announce(`Parsed ${state.entries.length} HTTP header${state.entries.length === 1 ? '' : 's'} from clipboard.`);
+});
+
+// Drag-and-drop import for .har, .http, .txt, .headers, or .json header dumps
+let dragDepth = 0;
+function hasDraggedFiles(e) {
+  return Boolean(e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files'));
+}
+
+function hideDropOverlay() {
+  dragDepth = 0;
+  if (dropOverlayEl) dropOverlayEl.hidden = true;
+}
+
+window.addEventListener('dragenter', (e) => {
+  if (!hasDraggedFiles(e)) return;
+  e.preventDefault();
+  dragDepth += 1;
+  if (dropOverlayEl) dropOverlayEl.hidden = false;
+});
+
+window.addEventListener('dragover', (e) => {
+  if (!hasDraggedFiles(e)) return;
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+});
+
+window.addEventListener('dragleave', (e) => {
+  if (!hasDraggedFiles(e)) return;
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0 && dropOverlayEl) dropOverlayEl.hidden = true;
+});
+
+window.addEventListener('drop', async (e) => {
+  if (!hasDraggedFiles(e)) return;
+  e.preventDefault();
+  hideDropOverlay();
+  const file = e.dataTransfer?.files?.[0];
+  if (!file) return;
+  if (file.size > 15 * 1024 * 1024) {
+    announce('File is too large to inspect (maximum 15 MB).');
+    return;
+  }
+  try {
+    const text = await file.text();
+    const current = getActiveEntry();
+    const check = validateRawHeaderInput(text, { defaultHeader: current ? current.name : 'cache-control' });
+    if (!check.ok) {
+      announce(check.error || 'No HTTP headers recognized in dropped file.');
+      return;
+    }
+    runViewTransition(() => {
+      loadRawBlock(text, { syncUrl: true, historyMode: 'push' });
+    });
+    announce(`Loaded ${state.entries.length} HTTP header${state.entries.length === 1 ? '' : 's'} from ${file.name}.`);
+  } catch {
+    announce('Could not read dropped file.');
   }
 });
 
@@ -2779,6 +3253,7 @@ for (const container of [headerInputEl, annotationsEl, timelineEl, cookieMatrixL
   container.addEventListener('pointerover', (e) => {
     if (e.pointerType === 'touch') return;
     if (container === headerInputEl && (isDraggingHeaderSelection || (e.buttons & 1) !== 0)) return;
+    if (container === timelineEl && timelineEl.dataset.scrubbing === 'true') return;
     const item = e.target.closest('[data-index], [data-indices]');
     if (item && container.contains(item)) {
       setActiveIndex(parseElementIndices(item));
@@ -2786,12 +3261,126 @@ for (const container of [headerInputEl, annotationsEl, timelineEl, cookieMatrixL
   });
   container.addEventListener('pointerout', (e) => {
     if (e.pointerType === 'touch') return;
+    if (container === timelineEl && timelineEl.dataset.scrubbing === 'true') return;
     const item = e.target.closest('[data-index], [data-indices]');
     if (item && container.contains(item) && (!e.relatedTarget || !item.contains(e.relatedTarget))) {
       setActiveIndex(null);
     }
   });
 }
+
+// Interactive architectural timeline scrubber (mouse glide + keyboard range slider)
+let timelineScrubbingPointer = false;
+
+function isHorizontalTimelineLayout() {
+  return timelineEl && timelineEl.clientWidth > 520;
+}
+
+function pointerEventToTimelinePct(e) {
+  const bar = timelineEl.querySelector('.timeline-bar');
+  if (!bar) return null;
+  const rect = bar.getBoundingClientRect();
+  if (rect.width <= 0) return null;
+  return ((e.clientX - rect.left) / rect.width) * 100;
+}
+
+timelineEl.addEventListener('pointermove', (e) => {
+  if (e.pointerType === 'touch' || !isHorizontalTimelineLayout()) return;
+  const tracksWrap = e.target.closest('.timeline-tracks[data-scrubbable="true"]');
+  if (!tracksWrap && !timelineScrubbingPointer) return;
+  const pct = pointerEventToTimelinePct(e);
+  if (pct !== null) updateTimelineScrub(pct);
+});
+
+timelineEl.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'touch' || !isHorizontalTimelineLayout()) return;
+  if (!e.target.closest('.timeline-tracks[data-scrubbable="true"]')) return;
+  timelineScrubbingPointer = true;
+  const pct = pointerEventToTimelinePct(e);
+  if (pct !== null) updateTimelineScrub(pct);
+});
+
+window.addEventListener('pointerup', () => {
+  timelineScrubbingPointer = false;
+});
+
+timelineEl.addEventListener('pointerleave', (e) => {
+  if (e.pointerType === 'touch' || timelineScrubbingPointer) return;
+  const slider = timelineEl.querySelector('.timeline-scrubber');
+  if (slider && document.activeElement === slider) return;
+  clearTimelineScrub();
+});
+
+timelineEl.addEventListener('input', (e) => {
+  if (!e.target.matches('.timeline-scrubber')) return;
+  updateTimelineScrub(Number(e.target.value) / 10);
+});
+
+timelineEl.addEventListener('focusin', (e) => {
+  if (!e.target.matches('.timeline-scrubber')) return;
+  updateTimelineScrub(Number(e.target.value) / 10);
+});
+
+timelineEl.addEventListener('focusout', (e) => {
+  if (!e.target.matches('.timeline-scrubber')) return;
+  clearTimelineScrub();
+});
+
+// Click any annotation in single-header view to select and edit that exact token in the hero
+annotationsEl.addEventListener('click', (e) => {
+  if (lastSyncPointerType === 'touch') return;
+  if (e.target.closest('a, button')) return;
+  const existingSel = window.getSelection();
+  if (existingSel && !existingSel.isCollapsed && annotationsEl.contains(existingSel.anchorNode)) {
+    return;
+  }
+  const ann = e.target.closest('.annotation[data-index]');
+  if (!ann) return;
+  const idx = ann.dataset.index;
+  const tokenEl = headerInputEl.querySelector(`.token[data-index="${CSS.escape(idx)}"]`);
+  if (!tokenEl) return;
+  pendingPointerFocus = true;
+  headerInputEl.focus({ preventScroll: false });
+  selectAllInElement(tokenEl);
+  setActiveIndex([idx]);
+});
+
+// Caret-tracking highlight: softly emphasize the annotation/bracket/timeline under the text caret while typing
+function setCaretIndex(idx) {
+  if (idx === null || idx === undefined) {
+    delete explainerEl.dataset.caretIndex;
+  } else {
+    explainerEl.dataset.caretIndex = String(idx);
+  }
+  const matchStr = idx === null || idx === undefined ? '' : String(idx);
+  annotationsEl.querySelectorAll('.annotation').forEach((el) => {
+    el.dataset.caret = String(Boolean(matchStr) && el.dataset.index === matchStr);
+  });
+  diagramSvgEl.querySelectorAll('.bracket-group').forEach((el) => {
+    el.dataset.caret = String(Boolean(matchStr) && el.dataset.index === matchStr);
+  });
+  timelineEl.querySelectorAll('.timeline-seg').forEach((el) => {
+    el.dataset.caret = String(Boolean(matchStr) && parseElementIndices(el).includes(matchStr));
+  });
+  cookieMatrixListEl.querySelectorAll('.cookie-matrix-row').forEach((el) => {
+    el.dataset.caret = String(Boolean(matchStr) && parseElementIndices(el).includes(matchStr));
+  });
+}
+
+document.addEventListener('selectionchange', () => {
+  if (state.mode !== 'single' || document.activeElement !== headerInputEl) return;
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0) return;
+  const node = sel.anchorNode;
+  if (!node || !headerInputEl.contains(node)) return;
+  const el = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+  const tokenEl = el?.closest?.('.token[data-index]');
+  setCaretIndex(tokenEl ? tokenEl.dataset.index : null);
+});
+
+headerInputEl.addEventListener('blur', () => {
+  setCaretIndex(null);
+});
 
 // Touch tap-toggle on Ledger, Timeline, and Cookie Matrix rows
 for (const container of [annotationsEl, timelineEl, cookieMatrixListEl]) {
@@ -2875,13 +3464,46 @@ if (document.fonts && document.fonts.ready) {
 }
 
 // TODO(baseline/popover): Remove conditional @oddbird/popover-polyfill loader.
+const POPOVER_POLYFILL_URL = 'https://unpkg.com/@oddbird/popover-polyfill@0.7.0/dist/popover.min.js';
 if (!Object.hasOwn(HTMLElement.prototype, 'popover')) {
   const s = document.createElement('script');
   s.type = 'module';
-  s.src = 'https://unpkg.com/@oddbird/popover-polyfill@0.7.0/dist/popover.min.js';
+  // TODO(baseline/trusted-types): Use trustedTypes.createPolicy directly without feature check.
+  if (window.trustedTypes && typeof window.trustedTypes.createPolicy === 'function') {
+    const policy = window.trustedTypes.createPolicy('popover-polyfill', {
+      createScriptURL(url) {
+        if (url === POPOVER_POLYFILL_URL) return url;
+        throw new TypeError(`Blocked untrusted script URL: ${url}`);
+      },
+    });
+    s.src = policy.createScriptURL(POPOVER_POLYFILL_URL);
+  } else {
+    s.src = POPOVER_POLYFILL_URL;
+  }
   s.integrity = 'sha384-4ajxWN/BMk6RM21IEglrf+K1CO1ORCeIiqR2Bdjk47bpiDRKCzilaXG8ldul3GzL';
   s.crossOrigin = 'anonymous';
   document.head.appendChild(s);
+}
+
+// Register offline-first Service Worker cleanly after initial load
+if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
+  window.addEventListener('load', () => {
+    let swUrl = '/sw.js';
+    if (window.trustedTypes && typeof window.trustedTypes.createPolicy === 'function') {
+      try {
+        const swPolicy = window.trustedTypes.createPolicy('sw-script', {
+          createScriptURL(url) {
+            if (url === '/sw.js') return url;
+            throw new TypeError(`Blocked untrusted Service Worker URL: ${url}`);
+          },
+        });
+        swUrl = swPolicy.createScriptURL('/sw.js');
+      } catch {
+        // Policy already exists or restricted; fall back to direct string only if allowed
+      }
+    }
+    navigator.serviceWorker.register(swUrl).catch(() => {});
+  }, { once: true });
 }
 
 // Restore state from URL (shared by initial bootstrap, popstate, and hashchange)
@@ -2919,8 +3541,9 @@ function restoreStateFromUrl({ isInitial = false } = {}) {
     loadRawBlock(parsed.value, { syncUrl: false, historyMode: 'none' });
   } else if (isInitial) {
     // Hydrate pre-rendered default Cache-Control plate without DOM thrash
-    const { tokens } = analyzeHeader('cache-control', DEFAULT_HEADER);
-    currentTokens = tokens;
+    const analysis = analyzeHeader('cache-control', DEFAULT_HEADER);
+    currentTokens = analysis.tokens;
+    renderTimeline(analysis.timeline);
     if (colorKeyFamilyEl && !colorKeyFamilyEl.textContent.trim()) {
       colorKeyFamilyEl.textContent = 'Cache-Control';
     }

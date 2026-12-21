@@ -19,10 +19,38 @@ import { redactHeaderValue } from "../lib/redact.mjs";
 
 const HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 
-export function addSecurityHeaders(headers) {
+export const INLINE_BOOTSTRAP_HASH = "sha256-+vbf7TAP4kQMkKupaIfq8UrgoNlFhf8I2HD8SSPX0Uw=";
+
+export const DOCUMENT_CSP = [
+  "default-src 'self'",
+  `script-src 'self' '${INLINE_BOOTSTRAP_HASH}' 'report-sample'`,
+  "style-src 'self'",
+  "img-src 'self' data:",
+  "font-src 'self'",
+  "connect-src 'self'",
+  "manifest-src 'self'",
+  "worker-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "frame-ancestors 'none'",
+  "form-action 'self'",
+  "require-trusted-types-for 'script'",
+  "trusted-types popover-polyfill sw-script",
+].join("; ");
+
+export const DOCUMENT_CACHE_CONTROL = "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400";
+
+export function addSecurityHeaders(headers, { isDocument = false, corp = "same-origin" } = {}) {
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
   headers.set("X-Frame-Options", "DENY");
+  headers.set("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload");
+  headers.set("Cross-Origin-Resource-Policy", corp);
+  if (isDocument) {
+    headers.set("Content-Security-Policy", DOCUMENT_CSP);
+    headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    headers.set("Cross-Origin-Opener-Policy", "same-origin");
+  }
   return headers;
 }
 
@@ -61,7 +89,7 @@ export function createWorkerHandler({ fetchAsset, renderOgPng, rewriteHtml, cach
     if (headerName === "cache-control" && (!rawValue || rawValue === DEFAULT_HEADER)) {
       const staticReq = new Request(new URL("/og-image.png", url.origin), { method: "GET" });
       const staticRes = await fetchAsset(staticReq);
-      const headers = addSecurityHeaders(new Headers(staticRes.headers));
+      const headers = addSecurityHeaders(new Headers(staticRes.headers), { corp: "cross-origin" });
       headers.set("Content-Type", "image/png");
       headers.set("Cache-Control", "public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400");
       return new Response(staticRes.body, { status: staticRes.status, headers });
@@ -77,7 +105,7 @@ export function createWorkerHandler({ fetchAsset, renderOgPng, rewriteHtml, cach
     if (cache) {
       const cached = await cache.match(cacheKey);
       if (cached) {
-        const headers = addSecurityHeaders(new Headers(cached.headers));
+        const headers = addSecurityHeaders(new Headers(cached.headers), { corp: "cross-origin" });
         return new Response(cached.body, { status: cached.status, headers });
       }
     }
@@ -86,7 +114,7 @@ export function createWorkerHandler({ fetchAsset, renderOgPng, rewriteHtml, cach
     const headers = addSecurityHeaders(new Headers({
       "Content-Type": "image/png",
       "Cache-Control": "public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400",
-    }));
+    }), { corp: "cross-origin" });
     const response = new Response(png, { status: 200, headers });
 
     if (cache) {
@@ -137,7 +165,8 @@ export function createWorkerHandler({ fetchAsset, renderOgPng, rewriteHtml, cach
         const headerName = pathHeader || paramHeader || "cache-control";
 
         if (headerName === "cache-control" && (!rawValue || rawValue === DEFAULT_HEADER)) {
-          const headers = addSecurityHeaders(new Headers(assetRes.headers));
+          const headers = addSecurityHeaders(new Headers(assetRes.headers), { isDocument: true });
+          headers.set("Cache-Control", DOCUMENT_CACHE_CONTROL);
           return new Response(assetRes.body, { status: assetRes.status, headers });
         }
 
@@ -147,8 +176,8 @@ export function createWorkerHandler({ fetchAsset, renderOgPng, rewriteHtml, cach
         const effectiveVal = rawValue || defaultVal;
         const meta = buildMetaForHeader(effectiveVal, headerName);
         const rewritten = rewriteHtml(assetRes, meta);
-        const headers = addSecurityHeaders(new Headers(rewritten.headers));
-        headers.set("Cache-Control", "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400");
+        const headers = addSecurityHeaders(new Headers(rewritten.headers), { isDocument: true });
+        headers.set("Cache-Control", DOCUMENT_CACHE_CONTROL);
         return new Response(rewritten.body, {
           status: rewritten.status,
           headers,

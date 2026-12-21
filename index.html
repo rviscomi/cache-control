@@ -5,11 +5,33 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="text-scale" content="scale">
   <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#fafaf4" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#141412" media="(prefers-color-scheme: dark)">
   <title>HTTP Headers explainer · Powered by Capo</title>
   <script>document.documentElement.dataset.bracketsPending = ''; if (new URLSearchParams(location.search).get('v') || new URLSearchParams(location.search).get('h') || location.pathname !== '/' || /[&#]b=/.test(location.hash)) document.documentElement.dataset.customLoading = '';</script>
   <link rel="stylesheet" href="/styles.css">
   <link rel="preload" href="/fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/hanken-grotesk-italic.woff2" as="font" type="font/woff2" fetchpriority="low" crossorigin>
+  <link rel="modulepreload" href="/headers-app.mjs">
+  <link rel="modulepreload" href="/lib/headers.mjs">
+  <link rel="modulepreload" href="/lib/cache-control.mjs">
+  <link rel="modulepreload" href="/lib/http-parser.mjs">
+  <link rel="modulepreload" href="/lib/duration.mjs">
+  <link rel="modulepreload" href="/lib/rich-text.mjs">
+  <link rel="modulepreload" href="/lib/interplay.mjs">
+  <link rel="modulepreload" href="/lib/url-state.mjs">
+  <link rel="modulepreload" href="/lib/session-state.mjs">
+  <link rel="modulepreload" href="/lib/bracket-layout.mjs">
+  <link rel="modulepreload" href="/lib/quick-fixes.mjs">
+  <link rel="modulepreload" href="/lib/timeline-sim.mjs">
+  <link rel="modulepreload" href="/lib/set-cookie.mjs">
+  <link rel="modulepreload" href="/lib/csp.mjs">
+  <link rel="modulepreload" href="/lib/hsts.mjs">
+  <link rel="modulepreload" href="/lib/companions.mjs">
+  <link rel="modulepreload" href="/lib/redact.mjs">
+  <link rel="modulepreload" href="/lib/citations.mjs">
+  <link rel="manifest" href="/manifest.webmanifest">
   <meta name="description" content="Paste any HTTP response header or curl -I block (Cache-Control, Set-Cookie, CSP, and more) to see what each directive does in plain English.">
   <link rel="canonical" href="https://headers.rviscomi.dev/">
   <meta property="og:type" content="website">
@@ -114,6 +136,10 @@
           <span class="switcher-name">Multi-header response</span>
           <span class="switcher-desc">Caching + Cookies + CORS</span>
         </button>
+        <button type="button" class="switcher-item" data-switch-action="inspect-self">
+          <span class="switcher-name">Inspect this page</span>
+          <span class="switcher-desc">Live HTTP headers</span>
+        </button>
       </nav>
     </div>
 
@@ -153,13 +179,23 @@
           <dd>Vermilion wavy underline; invalid or unknown directive</dd>
         </div>
       </dl>
+      <hr class="key-rule" aria-hidden="true">
+      <dl class="key-shortcuts" aria-label="Keyboard shortcuts">
+        <div class="key-shortcut"><dt><kbd>⌘K</kbd></dt><dd>Edit</dd></div>
+        <div class="key-shortcut"><dt><kbd>⌘Z</kbd></dt><dd>Undo</dd></div>
+        <div class="key-shortcut"><dt><kbd>⌘⇧C</kbd></dt><dd>Copy header</dd></div>
+        <div class="key-shortcut"><dt><kbd>?</kbd></dt><dd>Key</dd></div>
+      </dl>
     </div>
 
     <main id="main" class="stage">
       <section class="response-sheet" id="response-sheet" aria-label="HTTP response headers" hidden>
         <div class="response-toolbar">
           <div class="group-filters" id="group-filters" role="group" aria-label="Filter header groups"></div>
-          <button type="button" id="multi-exit-btn" class="multi-exit-btn" aria-label="Exit multi-header response">Exit</button>
+          <div class="response-toolbar-actions">
+            <button type="button" id="multi-copy-btn" class="multi-action-btn" aria-label="Copy all headers">Copy headers</button>
+            <button type="button" id="multi-exit-btn" class="multi-exit-btn" aria-label="Exit multi-header response">Exit</button>
+          </div>
         </div>
         <div class="response-groups" id="response-groups"></div>
       </section>
@@ -228,17 +264,17 @@
           <div class="timeline-track">
             <span class="timeline-scope">Browser &amp; CDN</span>
             <ol class="timeline-bar" role="list" aria-label="Browser &amp; CDN lifecycle phases">
-              <li class="timeline-seg" data-kind="fresh" data-index="1" style="flex: 3.56 1 0%; --seg-start: 0.00%; --seg-width: 36.14%;">
+              <li class="timeline-seg" data-kind="fresh" data-default-seg="fresh" data-index="1">
                 <span class="timeline-seg-label">Fresh · 1h</span>
                 <span class="timeline-seg-track" aria-hidden="true"><span class="timeline-seg-line"></span></span>
                 <span class="timeline-seg-tick"><span class="visually-hidden">at </span>0</span>
               </li>
-              <li class="timeline-seg" data-kind="stale" data-index="2" style="flex: 4.94 1 0%; --seg-start: 36.14%; --seg-width: 50.15%;">
+              <li class="timeline-seg" data-kind="stale" data-default-seg="stale" data-index="2">
                 <span class="timeline-seg-label">Stale grace · +1d</span>
                 <span class="timeline-seg-track" aria-hidden="true"><span class="timeline-seg-line"></span></span>
                 <span class="timeline-seg-tick"><span class="visually-hidden">at </span>+1h</span>
               </li>
-              <li class="timeline-seg" data-kind="revalidate" style="flex: 1.35 1 0%; --seg-start: 86.29%; --seg-width: 13.71%;">
+              <li class="timeline-seg" data-kind="revalidate" data-default-seg="revalidate">
                 <span class="timeline-seg-label">Revalidate</span>
                 <span class="timeline-seg-track" aria-hidden="true"><span class="timeline-seg-line"></span></span>
                 <span class="timeline-seg-tick"><span class="visually-hidden">at </span>+1d 1h</span>
@@ -291,7 +327,7 @@
           </svg>
         </button>
       </div>
-      <p id="raw-dialog-hint" class="raw-dialog-hint">Paste output from <code>curl -I</code> or DevTools. Related headers are grouped automatically to surface cross-header interplay.</p>
+      <p id="raw-dialog-hint" class="raw-dialog-hint">Paste output from <code>curl -I</code>, DevTools, JSON headers, or drop a <code>.har</code> file. Related headers are grouped automatically to surface cross-header interplay.</p>
       <label for="raw-dialog-input" class="visually-hidden">HTTP response headers</label>
       <textarea
         id="raw-dialog-input"
@@ -314,6 +350,12 @@
     </form>
   </dialog>
 
+  <div id="drop-overlay" class="drop-overlay" hidden aria-hidden="true">
+    <div class="drop-overlay-frame">
+      <p class="drop-overlay-title">Drop HTTP headers or <code>.har</code> file</p>
+      <p class="drop-overlay-sub">Parses locally in your browser; nothing is uploaded.</p>
+    </div>
+  </div>
   <div id="live-announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
   <script type="module" src="/headers-app.mjs"></script>
 </body>
