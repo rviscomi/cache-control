@@ -25,6 +25,7 @@
   <link rel="modulepreload" href="/lib/bracket-layout.mjs">
   <link rel="modulepreload" href="/lib/quick-fixes.mjs">
   <link rel="modulepreload" href="/lib/timeline-sim.mjs">
+  <link rel="modulepreload" href="/lib/response-report.mjs">
   <link rel="modulepreload" href="/lib/set-cookie.mjs">
   <link rel="modulepreload" href="/lib/csp.mjs">
   <link rel="modulepreload" href="/lib/hsts.mjs">
@@ -183,21 +184,74 @@
       <dl class="key-shortcuts" aria-label="Keyboard shortcuts">
         <div class="key-shortcut"><dt><kbd>⌘K</kbd></dt><dd>Edit</dd></div>
         <div class="key-shortcut"><dt><kbd>⌘Z</kbd></dt><dd>Undo</dd></div>
+        <div class="key-shortcut"><dt><kbd>⌘⇧Z</kbd></dt><dd>Redo</dd></div>
         <div class="key-shortcut"><dt><kbd>⌘⇧C</kbd></dt><dd>Copy header</dd></div>
+        <div class="key-shortcut"><dt><kbd>/</kbd></dt><dd>Filter sheet</dd></div>
         <div class="key-shortcut"><dt><kbd>?</kbd></dt><dd>Key</dd></div>
       </dl>
     </div>
 
     <main id="main" class="stage">
       <section class="response-sheet" id="response-sheet" aria-label="HTTP response headers" hidden>
-        <div class="response-toolbar">
-          <div class="group-filters" id="group-filters" role="group" aria-label="Filter header groups"></div>
-          <div class="response-toolbar-actions">
-            <button type="button" id="multi-copy-btn" class="multi-action-btn" aria-label="Copy all headers">Copy headers</button>
-            <button type="button" id="multi-exit-btn" class="multi-exit-btn" aria-label="Exit multi-header response">Exit</button>
+        <nav class="response-hops" id="response-hops" aria-label="HTTP redirect chain" hidden></nav>
+        <div class="response-toolbar-sticky">
+          <div class="response-toolbar">
+            <div class="group-filters" id="group-filters" role="group" aria-label="Filter header groups"></div>
+            <div class="response-toolbar-actions">
+              <button type="button" id="multi-search-btn" class="multi-action-btn multi-search-toggle" aria-expanded="false" aria-controls="multi-search-bar" title="Filter headers (/)">
+                <svg class="btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="7" cy="7" r="4.5"/>
+                  <path d="m10.5 10.5 3.25 3.25"/>
+                </svg>
+                <span class="multi-action-label">Filter</span>
+              </button>
+              <button type="button" id="multi-copy-btn" class="multi-action-btn" commandfor="multi-copy-menu" command="toggle-popover" aria-haspopup="menu" aria-expanded="false" aria-label="Copy response">
+                <span id="multi-copy-label">Copy</span>
+                <svg class="btn-icon multi-copy-caret" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M4.5 6.25 8 9.75l3.5-3.5"/>
+                </svg>
+              </button>
+              <div id="multi-copy-menu" popover="auto" class="export-menu">
+                <div class="export-menu-list" focusgroup="menu nomemory" aria-labelledby="multi-copy-btn">
+                  <button type="button" class="export-menu-item" data-export="raw">
+                    <span class="export-menu-title">Raw headers</span>
+                    <span class="export-menu-desc">HTTP block for curl or config</span>
+                  </button>
+                  <button type="button" class="export-menu-item" data-export="markdown">
+                    <span class="export-menu-title">Markdown audit</span>
+                    <span class="export-menu-desc">Redacted summary for PRs &amp; Slack</span>
+                  </button>
+                </div>
+              </div>
+              <button type="button" id="multi-exit-btn" class="multi-exit-btn" aria-label="Exit multi-header response">Exit</button>
+            </div>
           </div>
         </div>
+        <div class="multi-search-bar" id="multi-search-bar" hidden>
+          <svg class="btn-icon multi-search-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="7" cy="7" r="4.5"/>
+            <path d="m10.5 10.5 3.25 3.25"/>
+          </svg>
+          <label for="multi-search-input" class="visually-hidden">Filter headers in this response</label>
+          <input type="search" id="multi-search-input" class="multi-search-input" placeholder="Filter headers, directives, or notes..." autocomplete="off" spellcheck="false">
+          <span id="multi-search-count" class="multi-search-count" aria-live="polite"></span>
+          <button type="button" id="multi-search-clear" class="multi-search-clear" aria-label="Close header filter">
+            <svg class="btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>
+            </svg>
+          </button>
+        </div>
+        <div class="response-posture" id="response-posture" hidden></div>
         <div class="response-groups" id="response-groups"></div>
+        <form id="plate-add-form" class="plate-add-form" autocomplete="off">
+          <label for="plate-add-name" class="visually-hidden">Add HTTP header name</label>
+          <input type="text" id="plate-add-name" class="plate-add-name" list="canonical-header-names" placeholder="+ Add header (e.g. Vary, HSTS)" autocomplete="off" spellcheck="false">
+          <span class="plate-add-colon" aria-hidden="true">:</span>
+          <label for="plate-add-value" class="visually-hidden">Add HTTP header value</label>
+          <input type="text" id="plate-add-value" class="plate-add-value" placeholder="value (optional for known headers)" autocomplete="off" spellcheck="false">
+          <button type="submit" class="plate-add-submit">Add</button>
+          <datalist id="canonical-header-names"></datalist>
+        </form>
       </section>
 
       <section class="explainer">
@@ -327,7 +381,7 @@
           </svg>
         </button>
       </div>
-      <p id="raw-dialog-hint" class="raw-dialog-hint">Paste output from <code>curl -I</code>, DevTools, JSON headers, or drop a <code>.har</code> file. Related headers are grouped automatically to surface cross-header interplay.</p>
+      <p id="raw-dialog-hint" class="raw-dialog-hint">Paste output from <code>curl -iL</code>, DevTools, JSON headers, or drop a <code>.har</code> file. Related headers and redirect hops are grouped automatically to surface cross-header interplay.</p>
       <label for="raw-dialog-input" class="visually-hidden">HTTP response headers</label>
       <textarea
         id="raw-dialog-input"
@@ -341,7 +395,11 @@
       ></textarea>
       <p id="raw-dialog-error" class="raw-dialog-error" role="alert" hidden></p>
       <div class="raw-dialog-actions">
-        <button type="button" id="raw-dialog-sample" class="text-action text-action-ghost">Load example</button>
+        <div class="raw-dialog-samples" role="group" aria-label="Load an example response">
+          <button type="button" id="raw-dialog-sample" class="text-action text-action-ghost raw-sample-btn" data-sample="default">Caching + CORS</button>
+          <button type="button" class="text-action text-action-ghost raw-sample-btn" data-sample="redirect">Redirect chain</button>
+          <button type="button" class="text-action text-action-ghost raw-sample-btn" data-sample="security">Security audit</button>
+        </div>
         <div class="raw-dialog-right">
           <button type="button" id="raw-dialog-cancel" class="text-action raw-dialog-cancel">Cancel</button>
           <button type="submit" class="text-action raw-dialog-submit">Inspect headers</button>

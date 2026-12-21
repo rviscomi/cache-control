@@ -6,7 +6,7 @@
  * - Skips /og.png and non-GET requests.
  */
 
-const CACHE_VERSION = 'headers-v1';
+const CACHE_VERSION = 'headers-v2';
 const SHELL_ASSETS = [
   '/',
   '/styles.css',
@@ -32,6 +32,7 @@ const SHELL_ASSETS = [
   '/lib/bracket-layout.mjs',
   '/lib/quick-fixes.mjs',
   '/lib/timeline-sim.mjs',
+  '/lib/response-report.mjs',
 ];
 
 self.addEventListener('install', (event) => {
